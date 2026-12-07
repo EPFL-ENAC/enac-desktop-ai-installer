@@ -1045,10 +1045,13 @@ async fn load_portal_form(state: &PortalState) -> Result<FormFetch, AppError> {
                 &page.detail(&secrets),
             )
         })?;
-    let form_url = parsed
-        .action
-        .clone()
-        .unwrap_or_else(|| page.final_url.clone());
+    let form_url = form_target(&page.final_url, parsed.action.as_deref()).ok_or_else(|| {
+        portal_failure(
+            "parse",
+            "The portal key form posts outside the portal.",
+            &page.detail(&secrets),
+        )
+    })?;
     state.set_form(&csrf, csrftoken.as_deref(), &form_url, &parsed.units);
     persist_session(state);
     Ok(FormFetch {
@@ -1099,6 +1102,16 @@ pub(crate) fn parse_form(html: &str) -> ParsedForm {
         units: units_from_document(&document),
         action: form_action(&document),
     }
+}
+
+/// Resolves the form action against the page URL. The session cookie goes only to
+/// portal pages, so any other target is refused.
+fn form_target(page_url: &str, action: Option<&str>) -> Option<String> {
+    reqwest::Url::parse(page_url)
+        .and_then(|base| base.join(action.unwrap_or("")))
+        .ok()
+        .filter(is_portal_page)
+        .map(String::from)
 }
 
 /// Where the key form posts. The portal renders its forms as htmx modals, so the target
@@ -1591,6 +1604,19 @@ mod tests {
         let err = tauri::async_runtime::block_on(portal_use_key(1462, app.state::<PortalState>()))
             .unwrap_err();
         assert_eq!(err.kind, "portal-auth");
+    }
+
+    #[test]
+    fn form_target_stays_on_the_portal() {
+        let page = "https://portal.rcp.epfl.ch/aiaas/modal_key_new";
+        assert_eq!(form_target(page, None).as_deref(), Some(page));
+        assert_eq!(
+            form_target(page, Some("/aiaas/create_key")).as_deref(),
+            Some("https://portal.rcp.epfl.ch/aiaas/create_key")
+        );
+        assert_eq!(form_target(page, Some("https://evil.test/aiaas/x")), None);
+        assert_eq!(form_target(page, Some("//evil.test/aiaas/x")), None);
+        assert_eq!(form_target(page, Some("/accounts/logout")), None);
     }
 
     #[test]

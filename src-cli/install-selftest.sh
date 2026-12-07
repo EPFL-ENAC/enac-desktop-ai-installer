@@ -67,9 +67,9 @@ FAKE_SHA=$(printf '%s' "$FAKE_BYTES" | sha256sum | awk '{print $1}')
 write_release() {
     cat > "$ST_RELEASE_FILE" <<EOF
 {"tag_name":"v$RELEASE_VERSION","assets":[
- {"name":"Jan_${RELEASE_VERSION}_x64-setup.exe","browser_download_url":"https://example.test/x64-setup.exe","digest":"sha256:00"},
- {"name":"$DMG_ASSET","browser_download_url":"https://example.test/$DMG_ASSET","digest":"sha256:$1"},
- {"name":"$APPIMAGE_ASSET","browser_download_url":"https://example.test/$APPIMAGE_ASSET","digest":"sha256:$1"}
+ {"name":"Jan_${RELEASE_VERSION}_x64-setup.exe","browser_download_url":"https://github.com/janhq/jan/releases/download/v1/x64-setup.exe","digest":"sha256:00"},
+ {"name":"$DMG_ASSET","browser_download_url":"https://github.com/janhq/jan/releases/download/v1/$DMG_ASSET","digest":"sha256:$1"},
+ {"name":"$APPIMAGE_ASSET","browser_download_url":"https://github.com/janhq/jan/releases/download/v1/$APPIMAGE_ASSET","digest":"sha256:$1"}
 ]}
 EOF
 }

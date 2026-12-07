@@ -85,12 +85,31 @@ pub fn config_dir() -> Result<PathBuf, AppError> {
 }
 
 pub fn temp_dir(tag: &str) -> Result<PathBuf, AppError> {
-    let dir =
-        std::env::temp_dir().join(format!("desktop-ai-installer-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir)
-        .map_err(|e| AppError::io(format!("cannot create {}: {e}", dir.display())))?;
-    Ok(dir)
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    loop {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |elapsed| elapsed.subsec_nanos());
+        let count = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!(
+            "desktop-ai-installer-{}-{nanos}-{count}-{tag}",
+            std::process::id()
+        ));
+        // create_dir fails on any existing entry, symlinks included, so a planted path is skipped.
+        match builder.create(&dir) {
+            Ok(()) => return Ok(dir),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(AppError::io(format!(
+                    "cannot create {}: {e}",
+                    dir.display()
+                )))
+            }
+        }
+    }
 }
 
 pub fn remove_dir(path: &Path) {
@@ -207,7 +226,13 @@ pub async fn run_checked(
         .lines()
         .map(str::trim)
         .find(|line| !line.is_empty())
-        .or_else(|| output.stdout.lines().map(str::trim).find(|line| !line.is_empty()))
+        .or_else(|| {
+            output
+                .stdout
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+        })
         .unwrap_or("no output");
     Err(AppError::io(format!(
         "{} failed: {detail}",

@@ -315,6 +315,15 @@ fn stable_download(json: &str, suffix: &str) -> Result<Download, AppError> {
             ))
         })?
         .to_lowercase();
+    if !asset
+        .browser_download_url
+        .starts_with("https://github.com/janhq/jan/releases/download/")
+    {
+        return Err(AppError::parse(format!(
+            "the Jan release asset is not hosted on GitHub: {}",
+            asset.browser_download_url
+        )));
+    }
     Ok(Download {
         version: release.tag_name.trim_start_matches('v').to_string(),
         url: asset.browser_download_url,
@@ -898,6 +907,13 @@ mod tests {
         let no_digest = r#"{"tag_name":"v1","assets":[{"name":"Jan_1_x64-setup.exe","browser_download_url":"https://x"}]}"#;
         assert_eq!(
             stable_download(no_digest, "_x64-setup.exe")
+                .unwrap_err()
+                .kind,
+            "parse"
+        );
+        let off_host = r#"{"tag_name":"v1","assets":[{"name":"Jan_1_x64-setup.exe","browser_download_url":"https://evil.test/Jan_1_x64-setup.exe","digest":"sha256:00"}]}"#;
+        assert_eq!(
+            stable_download(off_host, "_x64-setup.exe")
                 .unwrap_err()
                 .kind,
             "parse"

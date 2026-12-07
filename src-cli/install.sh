@@ -306,6 +306,7 @@ download_jan() {
     IFS=$'\t' read -r name url digest <<< "$row"
     [[ -n $url ]] || die "the Jan release holds no asset named Jan_<version>$pattern"
     [[ $digest == sha256:* ]] || die "the Jan release lists no sha256 digest for $name"
+    [[ $url == https://github.com/janhq/jan/releases/download/* ]] || die "the Jan release asset is not hosted on GitHub: $url"
     say "downloading $name" >&2
     curl -fL --max-time "$INSTALL_TIMEOUT" -H "User-Agent: $PORTAL_UA" -o "$dest" "$url" \
         || die "could not download $url"
@@ -635,8 +636,10 @@ create_key_flow() {
     [[ -n $form_url ]] || form_url=$modal
     case $form_url in
         http*) : ;;
-        *) form_url="$PORTAL_BASE$form_url" ;;
+        /*) form_url="$PORTAL_BASE$form_url" ;;
+        *) form_url="${modal%/*}/$form_url" ;;
     esac
+    [[ $form_url == "$PORTAL_BASE/aiaas"* ]] || die "the portal key form posts outside $PORTAL_BASE"
     # Django rotates the token on the form response, so the modal's hidden
     # field wins over the stale csrftoken cookie.
     csrf=${MODAL_CSRF:-$SESSION_CSRF}
