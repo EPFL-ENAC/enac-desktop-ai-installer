@@ -25,11 +25,6 @@ jobs:
             plain: false
             linux: true
             container: "ubuntu:22.04"
-          - platform: ubuntu-24.04-arm
-            args: "--bundles appimage"
-            plain: false
-            linux: true
-            container: "ubuntu:22.04"
     runs-on: ${{ matrix.platform }}
     container: ${{ matrix.container }}
     steps:
@@ -68,7 +63,7 @@ jobs:
           APPIMAGE_EXTRACT_AND_RUN: "1"
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: "OpenWork Installer ${{ github.ref_name }}"
+          releaseName: "Desktop AI Installer ${{ github.ref_name }}"
           releaseBody: "Unsigned build. See the README for install workarounds."
           releaseDraft: false
           prerelease: false
@@ -128,16 +123,15 @@ jobs:
             uploads+=("$assets/$target")
           }
 
-          pick OpenWork-Installer-x64.exe '\.exe$'
-          pick OpenWork-Installer-universal.dmg '\.dmg$'
-          pick OpenWork-Installer-amd64.AppImage '_(amd64|x86_64|x64)\.AppImage$'
-          pick OpenWork-Installer-aarch64.AppImage '_(aarch64|arm64)\.AppImage$'
+          pick Desktop-AI-Installer-x64.exe '\.exe$'
+          pick Desktop-AI-Installer-universal.dmg '\.dmg$'
+          pick Desktop-AI-Installer-amd64.AppImage '_(amd64|x86_64|x64)\.AppImage$'
 
           # Everything else is the versioned tauri-action name, the macOS
           # updater archive nobody consumes, or a stale SHA256SUMS.
           while IFS= read -r name; do
             case "$name" in
-              install.sh | SHA256SUMS | OpenWork-Installer-*) continue ;;
+              install.sh | SHA256SUMS | Desktop-AI-Installer-*) continue ;;
             esac
             echo "removing $name from the release"
             gh release delete-asset "$GITHUB_REF_NAME" "$name" --yes --repo "$GITHUB_REPOSITORY"

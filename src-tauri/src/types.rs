@@ -19,8 +19,6 @@ pub struct InstallResult {
 #[serde(rename_all = "camelCase")]
 pub struct SmokeResult {
     pub ok: bool,
-    /// The engine was not found or not extractable, so the check did not run.
-    pub skipped: bool,
     pub detail: Option<String>,
     pub error: Option<String>,
 }
@@ -29,7 +27,7 @@ pub struct SmokeResult {
 #[serde(rename_all = "camelCase")]
 pub struct PortalForm {
     pub units: Vec<String>,
-    pub existing_open_work_key: bool,
+    pub existing_key: bool,
 }
 
 /// One of the user's own portal keys, as the key card offers it. The token is never part
@@ -47,19 +45,6 @@ pub struct PortalKeyChoice {
 pub struct CreatedKey {
     pub name: String,
     pub token: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct OpenWorkState {
-    pub broken: bool,
-    pub databases: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct StateRepair {
-    pub backups: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -115,11 +100,11 @@ mod tests {
 
         let form = PortalForm {
             units: vec!["ENAC".into()],
-            existing_open_work_key: true,
+            existing_key: true,
         };
         assert_eq!(
             serde_json::to_value(&form).unwrap(),
-            json!({ "units": ["ENAC"], "existingOpenWorkKey": true })
+            json!({ "units": ["ENAC"], "existingKey": true })
         );
     }
 }

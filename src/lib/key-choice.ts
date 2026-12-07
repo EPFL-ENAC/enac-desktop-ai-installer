@@ -1,5 +1,5 @@
-export const DEFAULT_KEY_NAME = 'OpenWork'
-export const SECOND_KEY_NAME = 'OpenWork-2'
+export const DEFAULT_KEY_NAME = 'DesktopAI'
+export const SECOND_KEY_NAME = 'DesktopAI-2'
 /** The portal form caps the name at 15 characters. */
 export const KEY_NAME_MAX = 15
 
@@ -13,7 +13,7 @@ export type KeyPoolLabel = 'basic' | 'premium'
 
 export interface KeyChoiceInput {
   units: readonly string[]
-  existingOpenWorkKey: boolean
+  existingKey: boolean
   refused: boolean
   chosenUnit?: string | null
   /** How many of the user's own keys the portal offers for reuse. */
@@ -41,13 +41,13 @@ export const renderedUnits = (units: readonly string[]): string[] => [
 
 export const chooseKeyBranch = (input: KeyChoiceInput): KeyChoice => {
   const units = renderedUnits(input.units)
-  // A name other than the default is an explicit create request: an existing OpenWork key
+  // A name other than the default is an explicit create request: an existing key
   // and a refusal of another name are then irrelevant.
   const requested = input.requestedKeyName?.trim()
   const explicitName = requested && requested !== DEFAULT_KEY_NAME ? requested : null
   // An existing key keeps its unit, so only a new key needs the unit choice.
   const showUnitPicker =
-    units.length > 1 && (explicitName !== null || !input.existingOpenWorkKey)
+    units.length > 1 && (explicitName !== null || !input.existingKey)
   const chosen = input.chosenUnit
   const unit = showUnitPicker
     ? chosen && units.includes(chosen)
@@ -58,7 +58,7 @@ export const chooseKeyBranch = (input: KeyChoiceInput): KeyChoice => {
     ? 'fresh'
     : input.refused
       ? 'refused'
-      : input.existingOpenWorkKey
+      : input.existingKey
         ? 'existing'
         : 'fresh'
 
@@ -66,11 +66,11 @@ export const chooseKeyBranch = (input: KeyChoiceInput): KeyChoice => {
     branch,
     unit,
     showUnitPicker,
-    // Only a fresh branch offers a reuse list: an explicit name, an existing OpenWork key
+    // Only a fresh branch offers a reuse list: an explicit name, an existing key
     // and a refused name already have their own path.
     showExistingKeys:
       branch === 'fresh' && explicitName === null && (input.selectableKeyCount ?? 0) > 0,
-    // An existing OpenWork key is reused: its stored secret is revealed, so the default
+    // An existing key is reused: its stored secret is revealed, so the default
     // name stays. Only a refused name asks for a second key.
     suggestedKeyName: explicitName ?? (branch === 'refused' ? SECOND_KEY_NAME : DEFAULT_KEY_NAME),
   }

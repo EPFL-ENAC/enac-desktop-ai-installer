@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const ipc = vi.hoisted(() => ({
-  openworkStatus: vi.fn(),
-  installOpenwork: vi.fn(),
-  configureOpenwork: vi.fn(),
-  openworkStateStatus: vi.fn(),
+  janStatus: vi.fn(),
+  installJan: vi.fn(),
+  configureJan: vi.fn(),
+  launchJan: vi.fn(),
   smokeTest: vi.fn(),
   onBackendLog: vi.fn(),
   onPortalLogin: vi.fn(),
@@ -14,14 +14,11 @@ const ipc = vi.hoisted(() => ({
   portalListKeys: vi.fn(),
   portalUseKey: vi.fn(),
   portalClose: vi.fn(),
-  launchOpenwork: vi.fn(),
 }))
 
-const provider = vi.hoisted(() => ({ writeProviderConfig: vi.fn() }))
 const secrets = vi.hoisted(() => ({ registerSecret: vi.fn() }))
 
 vi.mock('./ipc', () => ipc)
-vi.mock('./provider-config', () => provider)
 vi.mock('./trace', () => secrets)
 
 import type { FlowResults, StepId } from './flow'
@@ -29,7 +26,7 @@ import type { StepRun } from './orchestrator'
 import { createRunners, type KeyAnswer, type KeyPrompt, type RunnerBridge } from './runners'
 
 const TOKEN = 'rcp-token-0123456789'
-const CONFIG_PATH = '~/.config/opencode/opencode.json'
+const SETTINGS_PATH = '~/.local/share/Jan/data/settings.json'
 
 const asker = (answer: KeyAnswer | ((prompt: KeyPrompt) => Promise<KeyAnswer>) = {}) =>
   vi.fn<(prompt: KeyPrompt) => Promise<KeyAnswer>>(async (prompt) =>
@@ -38,11 +35,12 @@ const asker = (answer: KeyAnswer | ((prompt: KeyPrompt) => Promise<KeyAnswer>) =
 
 const bridge = (over: Partial<RunnerBridge> = {}): RunnerBridge => ({
   results: () => ({}),
+  channel: () => 'stable',
   askKeys: vi.fn(async () => ({})),
   ...over,
 })
 
-const withKey = (): FlowResults => ({ rcpKey: { status: 'passed', token: TOKEN, keyName: 'OpenWork' } })
+const withKey = (): FlowResults => ({ rcpKey: { status: 'passed', token: TOKEN, keyName: 'DesktopAI' } })
 
 const runners = (over: Partial<RunnerBridge> = {}): StepRun[] => createRunners(bridge(over))
 
@@ -65,32 +63,23 @@ beforeEach(() => {
   vi.clearAllMocks()
   noBackendLog()
   noPortalEvent()
-  ipc.openworkStateStatus.mockResolvedValue({ broken: false, databases: [] })
-  ipc.configureOpenwork.mockResolvedValue({
-    configDir: '~/.config/openwork',
-    providerWritten: true,
-    envWritten: true,
-    analyticsWritten: true,
-    workspaceConfigWritten: true,
-    defaultModelWorkspaceId: 'ws_05771fd9f545',
-    defaultModelWritten: true,
+  ipc.configureJan.mockResolvedValue({
+    settingsPath: SETTINGS_PATH,
+    created: false,
+    changed: true,
+    backup: `${SETTINGS_PATH}.bak`,
+    selectedModelSet: true,
   })
-  ipc.openworkStatus.mockResolvedValue({ installed: true, version: '1.2.3', path: '/usr/bin/openwork' })
-  ipc.smokeTest.mockResolvedValue({ ok: true, skipped: false, detail: 'pong', error: null })
+  ipc.janStatus.mockResolvedValue({ installed: true, version: '0.7.0', path: '/opt/Jan' })
+  ipc.launchJan.mockResolvedValue(undefined)
+  ipc.smokeTest.mockResolvedValue({ ok: true, detail: 'pong', error: null })
   ipc.portalClose.mockResolvedValue(undefined)
   ipc.portalListKeys.mockResolvedValue([])
-  provider.writeProviderConfig.mockResolvedValue({
-    ok: true,
-    configPath: CONFIG_PATH,
-    backupPath: `${CONFIG_PATH}.bak`,
-    changed: true,
-    backupCreated: false,
-  })
 })
 
 describe('runner order', () => {
-  it('runs the RCP key before the OpenWork step, with no standalone OpenCode step', () => {
-    expect(runners().map((entry) => entry.id)).toEqual(['network', 'rcpKey', 'openwork'])
+  it('runs the RCP key before the Jan step', () => {
+    expect(runners().map((entry) => entry.id)).toEqual(['network', 'rcpKey', 'jan'])
   })
 })
 
@@ -121,174 +110,119 @@ describe('network runner', () => {
   })
 })
 
-describe('openwork engine check', () => {
-  it('writes the shared OpenCode config, then smokes the bundled engine of an existing install', async () => {
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
+describe('jan runner', () => {
+  it('configures an existing install, smokes the key and starts Jan', async () => {
+    const { outcome, lines } = await run(runners({ results: withKey }), 'jan')
 
-    expect(provider.writeProviderConfig).toHaveBeenCalledWith(TOKEN)
-    expect(ipc.smokeTest).toHaveBeenCalledWith(TOKEN, false)
+    expect(ipc.installJan).not.toHaveBeenCalled()
+    expect(ipc.configureJan).toHaveBeenCalledWith('stable', TOKEN, false)
+    expect(ipc.smokeTest).toHaveBeenCalledWith(TOKEN)
+    expect(ipc.launchJan).toHaveBeenCalledWith('stable')
     expect(outcome).toEqual({
       status: 'passed',
-      result: {
-        version: '1.2.3',
-        path: '/usr/bin/openwork',
-        configDir: '~/.config/openwork',
-        configPath: CONFIG_PATH,
-        ok: true,
-        detail: 'pong',
-      },
+      result: { version: '0.7.0', path: '/opt/Jan', configPath: SETTINGS_PATH, ok: true, detail: 'pong' },
     })
-
     const text = lines.join('\n')
-    expect(text).toContain(`The configuration is written to ${CONFIG_PATH}`)
+    expect(text).toContain('already installed')
+    expect(text).toContain(`The RCP provider is written to ${SETTINGS_PATH}`)
+    expect(text).toContain(`The previous settings are kept in ${SETTINGS_PATH}.bak`)
+    expect(text).toContain('The default model is set to RCP epfl-aiaas/large')
     expect(text).toContain('The smoke test passed')
     expect(text).not.toContain(TOKEN)
   })
 
-  it('asks for the v2 engine after an install performed by this run', async () => {
-    ipc.openworkStatus.mockResolvedValue({ installed: false, version: null, path: null })
-    ipc.installOpenwork.mockResolvedValue({ version: '0.18.63', path: '/opt/openwork' })
+  it('installs the chosen channel and configures it as a fresh install', async () => {
+    ipc.janStatus.mockResolvedValue({ installed: false, version: null, path: null })
+    ipc.installJan.mockResolvedValue({ version: '0.7.1', path: '/opt/Jan-nightly' })
 
-    await run(runners({ results: withKey }), 'openwork')
+    const { outcome, lines } = await run(runners({ results: withKey, channel: () => 'nightly' }), 'jan')
 
-    expect(ipc.smokeTest).toHaveBeenCalledWith(TOKEN, true)
+    expect(ipc.janStatus).toHaveBeenCalledWith('nightly')
+    expect(ipc.installJan).toHaveBeenCalledWith('nightly')
+    expect(ipc.configureJan).toHaveBeenCalledWith('nightly', TOKEN, true)
+    expect(outcome).toMatchObject({ status: 'passed', result: { version: '0.7.1', path: '/opt/Jan-nightly' } })
+    expect(lines.join('\n')).toContain('Jan 0.7.1 is installed')
   })
 
-  it('skips the engine check with a warning when the engine is not found', async () => {
-    ipc.smokeTest.mockResolvedValue({
-      ok: false,
-      skipped: true,
-      detail: 'no OpenWork engine was found',
-      error: null,
-    })
+  it('asks to quit Jan and keeps the fresh install on retry', async () => {
+    ipc.janStatus.mockResolvedValueOnce({ installed: false, version: null, path: null })
+    ipc.installJan.mockResolvedValue({ version: '0.7.1', path: '/opt/Jan' })
+    ipc.configureJan.mockRejectedValueOnce({ kind: 'jan-running', message: 'Jan is running' })
+    const list = runners({ results: withKey })
 
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
+    const first = await run(list, 'jan')
 
-    expect(outcome).toEqual({
-      status: 'warning',
-      result: {
-        version: '1.2.3',
-        path: '/usr/bin/openwork',
-        configDir: '~/.config/openwork',
-        configPath: CONFIG_PATH,
-        ok: false,
-        detail: 'no OpenWork engine was found',
-      },
-    })
-    const text = lines.join('\n')
-    expect(text).toContain('The engine check is skipped: no OpenWork engine was found')
-    expect(text).not.toContain('The smoke test failed')
-  })
-
-  it('stops before the engine check when the config write fails and names the sub-action', async () => {
-    provider.writeProviderConfig.mockResolvedValue({ ok: false, code: 'io', detail: 'disk full' })
-
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
-
-    expect(outcome).toEqual({ status: 'failed', error: { kind: 'io', message: 'disk full' } })
+    expect(first.outcome).toEqual({ status: 'failed', error: { kind: 'jan-running', message: 'Jan is running' } })
+    expect(first.lines.join('\n')).toContain('Quit Jan, then retry')
     expect(ipc.smokeTest).not.toHaveBeenCalled()
-    expect(lines.join('\n')).toContain('The OpenCode configuration was not written: disk full')
+
+    const second = await run(list, 'jan')
+
+    expect(second.outcome.status).toBe('passed')
+    expect(ipc.installJan).toHaveBeenCalledTimes(1)
+    expect(ipc.configureJan).toHaveBeenLastCalledWith('stable', TOKEN, true)
   })
 
-  it('fails with the smoke error kind and names the sub-action', async () => {
-    ipc.smokeTest.mockResolvedValue({ ok: false, skipped: false, detail: null, error: 'HTTP 401' })
+  it('asks for one start of Jan when its settings do not exist yet', async () => {
+    ipc.configureJan.mockRejectedValue({ kind: 'jan-needs-first-run', message: 'start Jan once' })
 
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
+    const { outcome, lines } = await run(runners({ results: withKey }), 'jan')
 
-    expect(outcome).toEqual({ status: 'failed', error: { kind: 'smoke', message: 'HTTP 401' } })
-    expect(lines.join('\n')).toContain('The smoke test failed: HTTP 401')
-  })
-
-  it('fails without a key from the previous step', async () => {
-    const { outcome, lines } = await run(runners(), 'openwork')
-
-    expect(outcome).toEqual({
-      status: 'failed',
-      error: { kind: 'missing-key', message: expect.any(String) },
-    })
-    expect(provider.writeProviderConfig).not.toHaveBeenCalled()
-    expect(ipc.smokeTest).not.toHaveBeenCalled()
-    expect(lines.join('\n')).toContain('No RCP key is available')
-  })
-})
-
-describe('openwork runner', () => {
-  it('configures the provider after a skipped install and reports the config dir', async () => {
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
-
-    expect(ipc.installOpenwork).not.toHaveBeenCalled()
-    expect(ipc.configureOpenwork).toHaveBeenCalledWith(TOKEN)
-    expect(outcome).toMatchObject({
-      status: 'passed',
-      result: { version: '1.2.3', path: '/usr/bin/openwork', configDir: '~/.config/openwork' },
-    })
-    const text = lines.join('\n')
-    expect(text).toContain('already installed')
-    expect(text).toContain('The epfl-aiaas provider is written into the OpenWork configuration')
-    expect(text).toContain('stored in the OpenWork environment store')
-    expect(text).toContain('The OpenWork anonymous usage data is turned off')
-    expect(text).toContain('The default model is set to epfl-aiaas/large')
-    expect(text).not.toContain(TOKEN)
-  })
-
-  it('configures after a fresh install', async () => {
-    ipc.openworkStatus.mockResolvedValue({ installed: false, version: null, path: null })
-    ipc.installOpenwork.mockResolvedValue({ version: '0.18.63', path: '/opt/openwork' })
-
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
-
-    expect(ipc.installOpenwork).toHaveBeenCalled()
-    expect(ipc.configureOpenwork).toHaveBeenCalledWith(TOKEN)
-    expect(outcome).toMatchObject({
-      status: 'passed',
-      result: { version: '0.18.63', path: '/opt/openwork', configDir: '~/.config/openwork' },
-    })
-    expect(lines.join('\n')).toContain('OpenWork 0.18.63 is installed')
+    expect(outcome).toEqual({ status: 'failed', error: { kind: 'jan-needs-first-run', message: 'start Jan once' } })
+    expect(lines.join('\n')).toContain('Start Jan once, quit it, then retry')
   })
 
   it('fails the step when the configuration fails', async () => {
-    ipc.configureOpenwork.mockRejectedValue({ kind: 'io', message: 'env store locked' })
+    ipc.configureJan.mockRejectedValue({ kind: 'io', message: 'disk full' })
 
-    const { outcome, lines } = await run(runners({ results: withKey }), 'openwork')
+    const { outcome, lines } = await run(runners({ results: withKey }), 'jan')
 
-    expect(outcome).toEqual({ status: 'failed', error: { kind: 'io', message: 'env store locked' } })
-    expect(lines.join('\n')).toContain('The OpenWork configuration failed')
+    expect(outcome).toEqual({ status: 'failed', error: { kind: 'io', message: 'disk full' } })
+    expect(ipc.smokeTest).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toContain('The Jan configuration failed')
+  })
+
+  it('fails with the smoke error kind and does not start Jan', async () => {
+    ipc.smokeTest.mockResolvedValue({ ok: false, detail: null, error: 'HTTP 401' })
+
+    const { outcome, lines } = await run(runners({ results: withKey }), 'jan')
+
+    expect(outcome).toEqual({ status: 'failed', error: { kind: 'smoke', message: 'HTTP 401' } })
+    expect(ipc.launchJan).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toContain('The smoke test failed: HTTP 401')
+  })
+
+  it('warns when Jan does not start after a complete configuration', async () => {
+    ipc.launchJan.mockRejectedValue({ kind: 'launch', message: 'no display' })
+
+    const { outcome, lines } = await run(runners({ results: withKey }), 'jan')
+
+    expect(outcome).toMatchObject({ status: 'warning', result: { detail: 'no display', configPath: SETTINGS_PATH } })
+    expect(lines.join('\n')).toContain('Jan did not start: no display')
   })
 
   it('fails without a key from the previous step', async () => {
-    const { outcome } = await run(runners(), 'openwork')
+    const { outcome, lines } = await run(runners(), 'jan')
 
     expect(outcome).toEqual({
       status: 'failed',
       error: { kind: 'missing-key', message: expect.any(String) },
     })
-    expect(ipc.configureOpenwork).not.toHaveBeenCalled()
+    expect(ipc.configureJan).not.toHaveBeenCalled()
+    expect(lines.join('\n')).toContain('No RCP key is available')
   })
 
   it('fails with the backend error kind when the status call fails', async () => {
-    ipc.openworkStatus.mockRejectedValue({ kind: 'install', message: 'boom' })
+    ipc.janStatus.mockRejectedValue({ kind: 'install', message: 'boom' })
 
-    const { outcome } = await run(runners(), 'openwork')
+    const { outcome } = await run(runners(), 'jan')
 
     expect(outcome).toEqual({ status: 'failed', error: { kind: 'install', message: 'boom' } })
-  })
-
-  it('fails the openwork runner when the database blocks the start', async () => {
-    ipc.openworkStateStatus.mockResolvedValue({ broken: true, databases: ['opencode.db'] })
-
-    const { outcome, lines } = await run(runners(), 'openwork')
-
-    expect(outcome).toEqual({
-      status: 'failed',
-      error: { kind: 'openwork-broken', message: 'opencode.db' },
-    })
-    expect(lines.join('\n')).toContain('opencode.db')
-    expect(ipc.openworkStatus).not.toHaveBeenCalled()
   })
 })
 
 describe('rcpKey runner', () => {
-  const loginOk = (form: { units: string[]; existingOpenWorkKey: boolean }) => {
+  const loginOk = (form: { units: string[]; existingKey: boolean }) => {
     ipc.portalStartLogin.mockImplementation(async () => {
       const handler = ipc.onPortalLogin.mock.calls[0][0]
       handler({ ok: true, error: null })
@@ -297,24 +231,24 @@ describe('rcpKey runner', () => {
   }
 
   it('creates a key without a pause when one unit is offered', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: false })
-    ipc.portalCreateKey.mockResolvedValue({ name: 'OpenWork', token: TOKEN })
+    loginOk({ units: ['ENAC'], existingKey: false })
+    ipc.portalCreateKey.mockResolvedValue({ name: 'DesktopAI', token: TOKEN })
     const askKeys = asker()
 
     const { outcome, lines } = await run(runners({ askKeys }), 'rcpKey')
 
     expect(askKeys).not.toHaveBeenCalled()
-    expect(ipc.portalCreateKey).toHaveBeenCalledWith('OpenWork', 'ENAC')
+    expect(ipc.portalCreateKey).toHaveBeenCalledWith('DesktopAI', 'ENAC')
     expect(outcome).toEqual({
       status: 'passed',
-      result: { keyName: 'OpenWork', token: TOKEN },
+      result: { keyName: 'DesktopAI', token: TOKEN },
     })
     expect(secrets.registerSecret).toHaveBeenCalledWith(TOKEN)
     expect(lines.join('\n')).not.toContain(TOKEN)
   })
 
   it('pauses on the unit picker and creates the key with the chosen unit', async () => {
-    loginOk({ units: ['ENAC', 'STI'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC', 'STI'], existingKey: false })
     ipc.portalCreateKey.mockResolvedValue({ name: 'MyKey', token: TOKEN })
     const askKeys = asker({ unit: 'STI', keyName: 'MyKey' })
 
@@ -329,24 +263,24 @@ describe('rcpKey runner', () => {
   })
 
   it('reuses an existing key without prompting', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: true })
-    ipc.portalCreateKey.mockResolvedValue({ name: 'OpenWork', token: TOKEN })
+    loginOk({ units: ['ENAC'], existingKey: true })
+    ipc.portalCreateKey.mockResolvedValue({ name: 'DesktopAI', token: TOKEN })
     const askKeys = asker()
 
     const { outcome, lines } = await run(runners({ askKeys }), 'rcpKey')
 
     expect(askKeys).not.toHaveBeenCalled()
-    expect(ipc.portalCreateKey).toHaveBeenCalledWith('OpenWork', 'ENAC')
+    expect(ipc.portalCreateKey).toHaveBeenCalledWith('DesktopAI', 'ENAC')
     expect(outcome).toEqual({
       status: 'passed',
-      result: { keyName: 'OpenWork', token: TOKEN },
+      result: { keyName: 'DesktopAI', token: TOKEN },
     })
     expect(secrets.registerSecret).toHaveBeenCalledWith(TOKEN)
     expect(lines.join('\n')).not.toContain(TOKEN)
   })
 
   it('waits for the answer before it continues', async () => {
-    loginOk({ units: ['ENAC', 'STI'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC', 'STI'], existingKey: false })
     let answer: (value: KeyAnswer) => void = () => {}
     const askKeys = vi.fn<(prompt: KeyPrompt) => Promise<KeyAnswer>>(
       () =>
@@ -369,26 +303,26 @@ describe('rcpKey runner', () => {
   })
 
   it('asks again with a new name when the portal refuses the key', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC'], existingKey: false })
     ipc.portalCreateKey
       .mockRejectedValueOnce({ kind: 'portal-refused', message: 'name taken' })
-      .mockResolvedValueOnce({ name: 'OpenWork-2', token: TOKEN })
-    const askKeys = asker({ keyName: 'OpenWork-2' })
+      .mockResolvedValueOnce({ name: 'DesktopAI-2', token: TOKEN })
+    const askKeys = asker({ keyName: 'DesktopAI-2' })
 
     const { outcome } = await run(runners({ askKeys }), 'rcpKey')
 
     expect(askKeys).toHaveBeenCalledTimes(1)
     const prompt = askKeys.mock.calls[0][0]
     expect(prompt.branch).toBe('refused')
-    expect(ipc.portalCreateKey).toHaveBeenLastCalledWith('OpenWork-2', 'ENAC')
+    expect(ipc.portalCreateKey).toHaveBeenLastCalledWith('DesktopAI-2', 'ENAC')
     expect(outcome).toEqual({
       status: 'passed',
-      result: { keyName: 'OpenWork-2', token: TOKEN },
+      result: { keyName: 'DesktopAI-2', token: TOKEN },
     })
   })
 
   it('keeps the create form, not the paste field, when a committed name is refused again', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: true })
+    loginOk({ units: ['ENAC'], existingKey: true })
     ipc.portalCreateKey
       .mockRejectedValueOnce({ kind: 'portal-refused', message: 'name taken' })
       .mockRejectedValueOnce({ kind: 'portal-refused', message: 'name taken' })
@@ -409,7 +343,7 @@ describe('rcpKey runner', () => {
   })
 
   it('names the created key in the trace and forwards its token', async () => {
-    loginOk({ units: ['ENAC', 'STI'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC', 'STI'], existingKey: false })
     ipc.portalCreateKey.mockResolvedValue({ name: 'MyKey', token: TOKEN })
     const askKeys = asker({ unit: 'STI', keyName: 'MyKey' })
 
@@ -434,7 +368,7 @@ describe('rcpKey runner', () => {
     expect(prompt.manual).toBe(true)
     expect(outcome).toEqual({
       status: 'passed',
-      result: { keyName: 'OpenWork', token: TOKEN },
+      result: { keyName: 'DesktopAI', token: TOKEN },
     })
     expect(ipc.portalGetForm).not.toHaveBeenCalled()
   })
@@ -451,9 +385,9 @@ describe('rcpKey runner', () => {
   })
 
   it('offers the selectable keys next to the create form', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC'], existingKey: false })
     ipc.portalListKeys.mockResolvedValue([
-      { id: 1462, name: 'OpenWork', pool: 'BASIC' },
+      { id: 1462, name: 'DesktopAI', pool: 'BASIC' },
       { id: 834, name: 'AiReviewer', pool: 'PREMIUM' },
     ])
     ipc.portalUseKey.mockResolvedValue({ name: 'AiReviewer', token: TOKEN })
@@ -465,7 +399,7 @@ describe('rcpKey runner', () => {
     expect(prompt.branch).toBe('fresh')
     expect(prompt.showExistingKeys).toBe(true)
     expect(prompt.availableKeys).toEqual([
-      { id: 1462, name: 'OpenWork', pool: 'BASIC' },
+      { id: 1462, name: 'DesktopAI', pool: 'BASIC' },
       { id: 834, name: 'AiReviewer', pool: 'PREMIUM' },
     ])
     expect(ipc.portalCreateKey).not.toHaveBeenCalled()
@@ -477,21 +411,21 @@ describe('rcpKey runner', () => {
   })
 
   it('keeps creating a key when the key list does not load', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC'], existingKey: false })
     ipc.portalListKeys.mockRejectedValue({ kind: 'network', message: 'offline' })
-    ipc.portalCreateKey.mockResolvedValue({ name: 'OpenWork', token: TOKEN })
+    ipc.portalCreateKey.mockResolvedValue({ name: 'DesktopAI', token: TOKEN })
     const askKeys = asker()
 
     const { outcome } = await run(runners({ askKeys }), 'rcpKey')
 
     expect(askKeys).not.toHaveBeenCalled()
-    expect(ipc.portalCreateKey).toHaveBeenCalledWith('OpenWork', 'ENAC')
+    expect(ipc.portalCreateKey).toHaveBeenCalledWith('DesktopAI', 'ENAC')
     expect(outcome.status).toBe('passed')
   })
 
   it('keeps the create form with the entered name and unit on a network failure', async () => {
-    loginOk({ units: ['ENAC', 'STI'], existingOpenWorkKey: false })
-    ipc.portalListKeys.mockResolvedValue([{ id: 1462, name: 'OpenWork', pool: 'BASIC' }])
+    loginOk({ units: ['ENAC', 'STI'], existingKey: false })
+    ipc.portalListKeys.mockResolvedValue([{ id: 1462, name: 'DesktopAI', pool: 'BASIC' }])
     ipc.portalCreateKey
       .mockRejectedValueOnce({ kind: 'network', message: 'The creation request failed.' })
       .mockResolvedValueOnce({ name: 'MyKey', token: TOKEN })
@@ -506,7 +440,7 @@ describe('rcpKey runner', () => {
     expect(retry.suggestedKeyName).toBe('MyKey')
     expect(retry.unit).toBe('STI')
     expect(retry.showExistingKeys).toBe(true)
-    expect(retry.availableKeys).toEqual([{ id: 1462, name: 'OpenWork', pool: 'BASIC' }])
+    expect(retry.availableKeys).toEqual([{ id: 1462, name: 'DesktopAI', pool: 'BASIC' }])
     expect(retry.error).toContain('The creation request failed.')
     expect(retry.error?.toLowerCase()).toContain('retry')
     expect(ipc.portalCreateKey).toHaveBeenLastCalledWith('MyKey', 'STI')
@@ -517,11 +451,11 @@ describe('rcpKey runner', () => {
   })
 
   it('points at a re-login when the session expires during creation', async () => {
-    loginOk({ units: ['ENAC'], existingOpenWorkKey: false })
+    loginOk({ units: ['ENAC'], existingKey: false })
     ipc.portalCreateKey
       .mockRejectedValueOnce({ kind: 'portal-auth', message: 'The session ended.' })
-      .mockResolvedValueOnce({ name: 'OpenWork', token: TOKEN })
-    const askKeys = asker({ keyName: 'OpenWork' })
+      .mockResolvedValueOnce({ name: 'DesktopAI', token: TOKEN })
+    const askKeys = asker({ keyName: 'DesktopAI' })
 
     const { outcome } = await run(runners({ askKeys }), 'rcpKey')
 

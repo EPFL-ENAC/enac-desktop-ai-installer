@@ -10,11 +10,10 @@ const { fileURLToPath } = await import(/* @vite-ignore */ specifier)
 const WORKFLOW = fileURLToPath(new URL('../.github/workflows/release.yml', import.meta.url))
 
 const RELEASED = [
-  'OpenWork Installer_0.1.2_aarch64.AppImage',
-  'OpenWork Installer_0.1.2_amd64.AppImage',
-  'OpenWork Installer_0.1.2_universal.app.tar.gz',
-  'OpenWork Installer_0.1.2_universal.dmg',
-  'OpenWork Installer_0.1.2_x64.exe',
+  'Desktop AI Installer_0.1.2_amd64.AppImage',
+  'Desktop AI Installer_0.1.2_universal.app.tar.gz',
+  'Desktop AI Installer_0.1.2_universal.dmg',
+  'Desktop AI Installer_0.1.2_x64.exe',
   'SHA256SUMS',
   'install.sh',
 ]
@@ -22,10 +21,9 @@ const RELEASED = [
 const KEPT = ['install.sh', 'SHA256SUMS']
 
 const STABLE = [
-  'OpenWork-Installer-aarch64.AppImage',
-  'OpenWork-Installer-amd64.AppImage',
-  'OpenWork-Installer-universal.dmg',
-  'OpenWork-Installer-x64.exe',
+  'Desktop-AI-Installer-amd64.AppImage',
+  'Desktop-AI-Installer-universal.dmg',
+  'Desktop-AI-Installer-x64.exe',
 ]
 
 const GH_STUB = `#!/usr/bin/env bash
@@ -81,7 +79,7 @@ const run = (released = RELEASED) => {
       PATH: `${bin}:${process.env.PATH}`,
       RUNNER_TEMP: runnerTemp,
       GITHUB_REF_NAME: 'v0.1.2',
-      GITHUB_REPOSITORY: 'EPFL-ENAC/enac-openwork-installer',
+      GITHUB_REPOSITORY: 'EPFL-ENAC/enac-desktop-ai-installer',
       FIXTURES: fixtures,
       LOG: log,
     },
@@ -92,7 +90,7 @@ const run = (released = RELEASED) => {
 }
 
 describe('the release asset consolidation step', () => {
-  it('removes every versioned asset and uploads the four stable names', () => {
+  it('removes every versioned asset and uploads the three stable names', () => {
     const versioned = RELEASED.filter(
       (name) => !STABLE.includes(name) && !KEPT.includes(name),
     )
@@ -105,7 +103,7 @@ describe('the release asset consolidation step', () => {
   })
 
   it('fails instead of guessing when a platform asset is missing', () => {
-    const partial = RELEASED.filter((name) => !name.includes('aarch64'))
+    const partial = RELEASED.filter((name) => !name.includes('amd64'))
 
     expect(() => run(partial)).toThrow()
   })

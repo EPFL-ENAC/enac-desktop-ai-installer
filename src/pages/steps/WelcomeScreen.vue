@@ -2,11 +2,14 @@
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { EpflButton } from '../../kit'
+import type { Channel } from '../../lib/ipc'
 import { useFlow } from '../../stores/flow'
+
+const CHANNELS: Channel[] = ['stable', 'nightly']
 
 const { t } = useI18n()
 const router = useRouter()
-const { state, start } = useFlow()
+const { state, channel, start } = useFlow()
 
 const begin = () => {
   if (state.value === 'idle') void start()
@@ -19,6 +22,13 @@ const begin = () => {
     <h1>{{ t('welcome.title') }}</h1>
     <p class="lead">{{ t('welcome.intro') }}</p>
     <p class="lead">{{ t('welcome.credentials') }}</p>
+    <fieldset class="channel" :disabled="state !== 'idle'">
+      <legend class="epfl-label">{{ t('welcome.channel.label') }}</legend>
+      <label v-for="option in CHANNELS" :key="option" class="epfl-check">
+        <input v-model="channel" type="radio" name="channel" :value="option" />
+        <span>{{ t(`welcome.channel.${option}`) }}</span>
+      </label>
+    </fieldset>
     <div class="actions">
       <EpflButton :disabled="state === 'running'" @click="begin">{{ t('welcome.start') }}</EpflButton>
     </div>
@@ -28,6 +38,12 @@ const begin = () => {
 <style scoped>
 .lead {
   margin: 0 0 var(--space-2);
+}
+
+.channel {
+  margin: var(--space-3) 0 0;
+  padding: 0;
+  border: 0;
 }
 
 .actions {

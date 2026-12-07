@@ -8,15 +8,12 @@
 // release.json is the output of: gh release view <tag> --json tagName,assets
 import { readFile, writeFile } from 'node:fs/promises'
 
-const BASE = 'https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/'
-
-const ARM = /(aarch64|arm64)/i
+const BASE = 'https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/'
 
 const MATCHERS = {
   windows: (name) => /\.exe$/i.test(name),
   macos: (name) => /\.dmg$/i.test(name),
-  'linux-x64': (name) => /\.AppImage$/i.test(name) && !ARM.test(name),
-  'linux-arm64': (name) => /\.AppImage$/i.test(name) && ARM.test(name),
+  'linux-x64': (name) => /\.AppImage$/i.test(name),
 }
 
 export const assetUrl = (name) => BASE + encodeURIComponent(name)

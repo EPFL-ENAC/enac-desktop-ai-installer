@@ -1,0 +1,71 @@
+{
+  "tag_name": "v0.8.8",
+  "assets": [
+    {
+      "name": "jan-cargo-vendor-v0.8.8.tar.gz",
+      "size": 179059208,
+      "digest": "sha256:901c3d2cc078ef511639d74ae35a632dcf5ebab45f5ef7a0cc6b360e7a72849a",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/jan-cargo-vendor-v0.8.8.tar.gz"
+    },
+    {
+      "name": "jan-dependency-tarballs-v0.8.8.sha256",
+      "size": 192,
+      "digest": "sha256:cc816651fe91ab9b5df0f938a9ef2bf3680dceb417614647ad57dd997dc4531f",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/jan-dependency-tarballs-v0.8.8.sha256"
+    },
+    {
+      "name": "jan-mac-universal-0.8.8.zip",
+      "size": 115640203,
+      "digest": "sha256:93c33b220907624346131a6d799faee8e6dfc2e042a996bcfaf82659c5bfc7fe",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/jan-mac-universal-0.8.8.zip"
+    },
+    {
+      "name": "jan-yarn-cache-v0.8.8.tar.gz",
+      "size": 198664647,
+      "digest": "sha256:35239a6c76972709e8dc3e6eecd4c038fe88d31a5d8baaf6a5fa43ba91ffee21",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/jan-yarn-cache-v0.8.8.tar.gz"
+    },
+    {
+      "name": "Jan.app.tar.gz",
+      "size": 118916814,
+      "digest": "sha256:ecff279b3ddb2e07376a0d674340f5ef8e6dcd81c40558e42984419902384f3d",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan.app.tar.gz"
+    },
+    {
+      "name": "Jan_0.8.8_amd64.AppImage",
+      "size": 712755704,
+      "digest": "sha256:ef98314c0230e3066235fd195ff1ffdf652b85b264bbd9ddf337f99d077c9159",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_amd64.AppImage"
+    },
+    {
+      "name": "Jan_0.8.8_amd64.deb",
+      "size": 1062747932,
+      "digest": "sha256:ed8b23d763a0fa99bc87c400ace65ebd448f1b066596cc0b8ec0d18bd8842c38",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_amd64.deb"
+    },
+    {
+      "name": "Jan_0.8.8_arm64-setup.exe",
+      "size": 335580368,
+      "digest": "sha256:4df9072f7bc93907c2ae04448120a897a54c0e349cf482adbaecd2f98694c392",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_arm64-setup.exe"
+    },
+    {
+      "name": "Jan_0.8.8_universal.dmg",
+      "size": 115908917,
+      "digest": "sha256:7467b2c06ab1d2e0812b36ca73aebcbe8377c2d89207edaba266a2a0e39f404b",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_universal.dmg"
+    },
+    {
+      "name": "Jan_0.8.8_x64-setup.exe",
+      "size": 571697752,
+      "digest": "sha256:08aca371733b76200e44e95d677cdd15e96609f86f919de57b97a5358ca21e9b",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/Jan_0.8.8_x64-setup.exe"
+    },
+    {
+      "name": "latest.json",
+      "size": 2861,
+      "digest": "sha256:48f97a6c7f4238138d38edc9e9923b5dbdc4dade54bea501c70b9a6567197a0a",
+      "browser_download_url": "https://github.com/janhq/jan/releases/download/v0.8.8/latest.json"
+    }
+  ]
+}

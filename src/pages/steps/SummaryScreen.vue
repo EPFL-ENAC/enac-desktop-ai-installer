@@ -2,47 +2,44 @@
 import { computed, onMounted, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { EpflAlert, EpflButton } from '../../kit'
-import { launchOpenwork, openworkStatus, quitApp, type AppError } from '../../lib/ipc'
-import { OPENWORK_DOCS_URL } from '../../lib/links'
+import { janStatus, launchJan, quitApp, type AppError } from '../../lib/ipc'
+import { JAN_DOCS_URL } from '../../lib/links'
 import { useFlow } from '../../stores/flow'
 
 const emit = defineEmits<{ 'open-url': [url: string] }>()
 const { t } = useI18n()
-const { results } = useFlow()
+const { results, channel } = useFlow()
 
-const openworkInstalled = ref(Boolean(results.openwork))
+const janInstalled = ref(Boolean(results.jan))
 const launchError = ref<AppError | null>(null)
 
 onMounted(async () => {
   try {
-    openworkInstalled.value = (await openworkStatus()).installed
+    janInstalled.value = (await janStatus(channel.value)).installed
   } catch {
-    openworkInstalled.value = false
+    janInstalled.value = false
   }
 })
 
-const toolText = (id: 'openwork') => {
-  const result = results[id]
-  if (!result) return t('summary.notInstalled')
-  if (result.status === 'skipped') return t('summary.skipped')
-  return t('summary.version', { version: result.version ?? '' })
-}
+const janText = computed(() =>
+  results.jan ? t('summary.version', { version: results.jan.version ?? '' }) : t('summary.notInstalled'),
+)
 
 const configPaths = computed(() =>
   [
-    { label: t('summary.opencode'), path: results.openwork?.configPath },
-    { label: t('summary.openwork'), path: results.openwork?.path },
+    { label: t('summary.settings'), path: results.jan?.configPath },
+    { label: t('summary.jan'), path: results.jan?.path },
   ].filter((entry) => entry.path),
 )
 
-const smokeSkipped = computed(() => results.openwork?.status === 'warning')
+const launchWarning = computed(() => (results.jan?.status === 'warning' ? results.jan.detail : undefined))
 
 const networkText = computed(() => t(`trace.status.${results.network?.status ?? 'pending'}`))
 
 const launch = async () => {
   launchError.value = null
   try {
-    await launchOpenwork()
+    await launchJan(channel.value)
   } catch (cause) {
     launchError.value = cause as AppError
   }
@@ -63,12 +60,14 @@ const launch = async () => {
         <dd>{{ results.rcpKey?.keyName ?? t('summary.noKey') }}</dd>
       </div>
       <div class="summary-row">
-        <dt>{{ t('summary.openwork') }}</dt>
-        <dd>{{ toolText('openwork') }}</dd>
+        <dt>{{ t('summary.jan') }}</dt>
+        <dd>{{ janText }}</dd>
       </div>
     </dl>
 
-    <EpflAlert v-if="smokeSkipped" variant="info">{{ t('summary.smokeSkipped') }}</EpflAlert>
+    <EpflAlert v-if="launchWarning" variant="info">
+      {{ t('summary.launchFailed', { message: launchWarning }) }}
+    </EpflAlert>
 
     <div v-if="configPaths.length" class="paths">
       <div class="epfl-eyebrow">{{ t('summary.configPaths') }}</div>
@@ -83,11 +82,11 @@ const launch = async () => {
       {{ t('common.error', { message: launchError.message }) }}
     </EpflAlert>
 
-    <p v-else-if="!openworkInstalled">{{ t('openwork.missing') }}</p>
+    <p v-else-if="!janInstalled">{{ t('jan.missing') }}</p>
 
     <div class="actions">
-      <EpflButton :disabled="!openworkInstalled" @click="launch">{{ t('summary.launch') }}</EpflButton>
-      <EpflButton variant="secondary" @click="emit('open-url', OPENWORK_DOCS_URL)">
+      <EpflButton :disabled="!janInstalled" @click="launch">{{ t('summary.launch') }}</EpflButton>
+      <EpflButton variant="secondary" @click="emit('open-url', JAN_DOCS_URL)">
         {{ t('summary.docsLink') }}
       </EpflButton>
       <EpflButton variant="secondary" @click="quitApp()">{{ t('summary.close') }}</EpflButton>

@@ -24,10 +24,10 @@ const errorText = computed(() => {
   const detail = maskSecrets(result.detail ?? '')
   if (kind === 'network') return t('run.error.network')
   if (kind === 'missing-key') return t('run.error.missingKey')
-  if (kind === 'openwork-broken') return t('run.error.openworkBroken')
+  if (kind === 'jan-running') return t('run.error.janRunning')
+  if (kind === 'jan-needs-first-run') return t('run.error.janFirstRun')
   if (!detail.trim()) return ''
-  if (kind === 'smoke') return t('opencode.error.smoke', { detail })
-  if (kind === 'invalid-json' || kind === 'io') return t('opencode.error.provider', { detail })
+  if (kind === 'smoke') return t('run.error.smoke', { detail })
   return t('run.error.generic', { message: detail })
 })
 </script>

@@ -68,8 +68,25 @@ pub fn home_dir() -> Option<PathBuf> {
         .filter(|path| !path.as_os_str().is_empty())
 }
 
+/// `~/.config/desktop-ai-installer`, or `%APPDATA%\desktop-ai-installer` on Windows.
+pub fn config_dir() -> Result<PathBuf, AppError> {
+    let (var, fallback) = if cfg!(windows) {
+        ("APPDATA", "AppData/Roaming")
+    } else {
+        ("XDG_CONFIG_HOME", ".config")
+    };
+    let root = match std::env::var_os(var).map(PathBuf::from) {
+        Some(root) if root.is_absolute() => root,
+        _ => home_dir()
+            .ok_or_else(|| AppError::io("cannot find the home directory of the user"))?
+            .join(fallback),
+    };
+    Ok(root.join("desktop-ai-installer"))
+}
+
 pub fn temp_dir(tag: &str) -> Result<PathBuf, AppError> {
-    let dir = std::env::temp_dir().join(format!("openwork-installer-{}-{tag}", std::process::id()));
+    let dir =
+        std::env::temp_dir().join(format!("desktop-ai-installer-{}-{tag}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)
         .map_err(|e| AppError::io(format!("cannot create {}: {e}", dir.display())))?;
@@ -82,7 +99,7 @@ pub fn remove_dir(path: &Path) {
 
 pub fn client() -> Result<reqwest::Client, AppError> {
     reqwest::Client::builder()
-        .user_agent(concat!("OpenWork-Installer/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("Desktop-AI-Installer/", env!("CARGO_PKG_VERSION")))
         .connect_timeout(Duration::from_secs(30))
         .build()
         .map_err(|e| AppError::network(format!("cannot create the HTTP client: {e}")))
@@ -165,29 +182,12 @@ pub async fn run(
     args: &[&str],
     timeout: Duration,
 ) -> Result<CommandOutput, AppError> {
-    run_in(program, args, timeout, &[], None).await
-}
-
-/// Runs one program with extra environment pairs and an optional working
-/// directory, for a sidecar that needs its key in the environment and an
-/// unpacked AppImage that must extract into a directory of our own.
-pub async fn run_in(
-    program: &Path,
-    args: &[&str],
-    timeout: Duration,
-    envs: &[(&str, String)],
-    cwd: Option<PathBuf>,
-) -> Result<CommandOutput, AppError> {
     let program = program.to_path_buf();
     let owned: Vec<String> = args.iter().map(|arg| arg.to_string()).collect();
-    let owned_envs: Vec<(String, String)> = envs
-        .iter()
-        .map(|(key, value)| (key.to_string(), value.clone()))
-        .collect();
     let display = program.display().to_string();
     tauri::async_runtime::spawn_blocking(move || {
         let refs: Vec<&str> = owned.iter().map(String::as_str).collect();
-        run_with_timeout(&program, &refs, timeout, &owned_envs, cwd)
+        run_with_timeout(&program, &refs, timeout, None)
     })
     .await
     .map_err(|e| AppError::io(format!("cannot run {display}: {e}")))?
@@ -217,7 +217,6 @@ pub async fn run_checked(
 
 pub struct CommandOutput {
     pub success: bool,
-    pub code: Option<i32>,
     pub stdout: String,
     pub stderr: String,
 }
@@ -226,7 +225,6 @@ pub fn run_with_timeout(
     program: &Path,
     args: &[&str],
     timeout: Duration,
-    envs: &[(String, String)],
     cwd: Option<PathBuf>,
 ) -> Result<CommandOutput, AppError> {
     let dir = temp_dir("run")?;
@@ -246,9 +244,8 @@ pub fn run_with_timeout(
     if let Some(cwd) = cwd {
         command.current_dir(cwd);
     }
-    for (key, value) in envs {
-        command.env(key, value);
-    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut command, 0x0800_0000);
     let mut child = command
         .spawn()
         .map_err(|e| AppError::io(format!("cannot run {}: {e}", program.display())))?;
@@ -285,7 +282,6 @@ pub fn run_with_timeout(
     remove_dir(&dir);
     Ok(CommandOutput {
         success: status.success(),
-        code: status.code(),
         stdout,
         stderr,
     })

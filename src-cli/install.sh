@@ -1,31 +1,25 @@
 #!/usr/bin/env bash
-# OpenWork terminal installer for Linux and macOS.
-# Same flow as the GUI installer: prerequisites, OpenWork, EPFL portal
-# sign-in, RCP API key, provider configuration, smoke test.
-# https://github.com/EPFL-ENAC/enac-openwork-installer
+# Desktop AI terminal installer for Linux and macOS.
+# Installs Jan, signs in to the EPFL portal, selects an RCP API key,
+# configures Jan for RCP AIaaS and runs a smoke test.
+# https://github.com/EPFL-ENAC/enac-desktop-ai-installer
 set -euo pipefail
 export LC_ALL=C
 umask 077
 
-INSTALL_URL="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/install.sh"
+INSTALL_URL="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/install.sh"
 
-OPENWORK_RELEASE_API="https://api.github.com/repos/different-ai/openwork/releases/latest"
+JAN_RELEASE_API="https://api.github.com/repos/janhq/jan/releases/latest"
+JAN_NIGHTLY_URL="https://app.jan.ai/download/nightly"
 # Tests override it: /Applications is read only on a build host.
-OPENWORK_APP_DIR="${OPENWORK_APP_DIR:-/Applications/OpenWork.app}"
-# OpenWork bundles the engine it runs as a sidecar (opencode, opencode2).
-ENGINE_V1="opencode"
-ENGINE_V2="opencode2"
-# A fixed path, not a subshell global: the caller captures the engine path with
-# $(...), so only a value computed here survives cleanup().
-ENGINE_EXTRACT_DIR="${TMPDIR:-/tmp}/openwork-engine.$$"
-OPENWORK_FRESH_INSTALL=0
+JAN_APP_DIR="${JAN_APP_DIR:-/Applications}"
 
 PORTAL_BASE="https://portal.rcp.epfl.ch"
 PORTAL_KEYS_PAGE="$PORTAL_BASE/aiaas/keys"
 PORTAL_KEYS_API="$PORTAL_BASE/aiaas/api/v1/keys"
 PORTAL_NEW_KEY_MODAL="$PORTAL_BASE/aiaas/modal_key_new"
 PORTAL_SHOW_SECRET="$PORTAL_BASE/aiaas/showsecret"
-PORTAL_UA="openwork-installer-cli"
+PORTAL_UA="desktop-ai-installer-cli"
 
 INSTALL_TIMEOUT=900
 SHORT_TIMEOUT=120
@@ -36,32 +30,24 @@ SESSION_REPROBE_TICKS=5
 HTTP_TIMEOUT=30
 SMOKE_TIMEOUT=60
 
-PROVIDER_ID="epfl-rcp-aiaas"
-OPENWORK_PROVIDER_ID="epfl-aiaas"
-OPENWORK_FREE_PROVIDER_ID="openwork-free"
-OPENWORK_ENV_KEY="EPFL_AIAAS_API_KEY"
-OPENWORK_MODEL_LARGE="epfl-aiaas/large"
 RCP_BASE_URL="https://inference-rcp.epfl.ch/v1"
-OC_CONFIG_SCHEMA="https://opencode.ai/config.json"
-OC_MODEL_PROVIDER="epfl-rcp-aiaas/epfl-aiaas/small"
+MODEL_SMALL="epfl-aiaas/small"
+MODEL_LARGE="epfl-aiaas/large"
 SMOKE_PROMPT="Reply with the single word OK."
-DEFAULT_KEY_NAME="OpenWork"
+DEFAULT_KEY_NAME="DesktopAI"
 
-ENGINE_GLOBAL_ID="__openwork_engine_global__"
-MACHINE_OWNERSHIP_ID="__machine_provider_template_ownership__"
-
-# provider_definition() from src-tauri/src/openwork.rs, serialized compact with
-# keys sorted by byte order. sha256 of this exact string is pinned by the Rust
-# test as the machine-ownership fingerprint below.
-DEFINITION_JSON='{"models":{"epfl-aiaas/large":{"attachment":true,"modalities":{"input":["text","image"],"output":["text"]},"name":"RCP AIaaS Large"},"epfl-aiaas/small":{"attachment":true,"modalities":{"input":["text","image"],"output":["text"]},"name":"RCP AIaaS Small","variants":{"high":{"reasoningEffort":"high"},"low":{"reasoningEffort":"low"},"max":{"reasoningEffort":"max"},"none":{"reasoningEffort":"none"},"xhigh":{"reasoningEffort":"xhigh"}}}},"name":"RCP AI Inference as a Service","npm":"@ai-sdk/openai-compatible","options":{"apiKey":"{env:EPFL_AIAAS_API_KEY}","baseURL":"https://inference-rcp.epfl.ch/v1"}}'
-MACHINE_OWNERSHIP_FP="a41eac2a78f1a132c6a3d3c61fa8fa9f7c33b708512a288324df4b5bda224029"
-ENGINE_GLOBAL_JSON="{\"disabled_providers\":[\"$OPENWORK_FREE_PROVIDER_ID\"],\"provider\":{\"$OPENWORK_PROVIDER_ID\":$DEFINITION_JSON}}"
-MODEL_ROW_JSON='{"modelID":"epfl-aiaas/large","providerID":"epfl-aiaas"}'
+RCP_SETTINGS='[{"key":"api-key","title":"API Key","description":"The OpenAI API uses API keys for authentication. Visit your [API Keys](https://platform.openai.com/account/api-keys) page to retrieve the API key you'"'"'ll use in your requests.","controller_type":"input","controller_props":{"placeholder":"Insert API Key","value":"","type":"password","input_actions":["unobscure","copy"]}},{"key":"base-url","title":"Base URL","description":"The base endpoint to use. See the [OpenAI API documentation](https://platform.openai.com/docs/api-reference/chat/create) for more information.","controller_type":"input","controller_props":{"placeholder":"https://api.openai.com/v1","value":"'"$RCP_BASE_URL"'"}}]'
+NEW_MODEL_PROVIDER='{"state":{"providers":[],"selectedProvider":null,"selectedModel":null,"deletedModels":[]},"version":20}'
+NEW_FAVORITE_MODELS='{"state":{"favoriteModels":[]},"version":0}'
 
 OS=""
 ARCH=""
 CONFDIR=""
 LOG_FILE=""
+CHANNEL="stable"
+# Name suffix of the channel: "" or "-nightly".
+SUFFIX=""
+JAN_FRESH_INSTALL=0
 # Prompts read this fd. main() moves it to /dev/tty when stdin carries the
 # script instead of the terminal (curl | bash).
 TTY_FD=0
@@ -82,8 +68,7 @@ run_with_timeout() {
     if command -v timeout > /dev/null 2>&1; then
         timeout "$secs" "$@"
     else
-        # Stock macOS has no timeout(1): keep the child's output, the smoke
-        # test and the version probe read it.
+        # Stock macOS has no timeout(1): keep the child's output.
         local pid rc watcher tmp
         tmp=$(mktemp)
         "$@" > "$tmp" 2>&1 & pid=$!
@@ -98,41 +83,11 @@ run_with_timeout() {
     fi
 }
 
-sha512_file() {
-    if command -v sha512sum > /dev/null 2>&1; then
-        sha512sum "$1" | awk '{print $1}'
-    elif command -v shasum > /dev/null 2>&1; then
-        shasum -a 512 "$1" | awk '{print $1}'
+sha256_file() {
+    if command -v sha256sum > /dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
     else
-        openssl dgst -sha512 -r "$1" | awk '{print $1}'
-    fi
-}
-
-b64_to_hex() {
-    local tmp
-    tmp=$(mktemp) || return 1
-    if printf '%s' "$1" | base64 -d > "$tmp" 2> /dev/null && [[ -s $tmp ]]; then :
-    elif printf '%s' "$1" | base64 -D > "$tmp" 2> /dev/null && [[ -s $tmp ]]; then :
-    else
-        rm -f "$tmp"
-        return 1
-    fi
-    od -An -tx1 "$tmp" | tr -d ' \n'
-    rm -f "$tmp"
-}
-
-now_ms() {
-    printf '%s\n' $(( $(date +%s) * 1000 ))
-}
-
-canon_path() {
-    local p=$1 out=""
-    if out=$(readlink -f "$p" 2> /dev/null) && [[ -n $out ]]; then
-        printf '%s\n' "$out"
-    elif out=$(cd "$p" 2> /dev/null && pwd -P) && [[ -n $out ]]; then
-        printf '%s\n' "$out"
-    else
-        printf '%s\n' "$p"
+        shasum -a 256 "$1" | awk '{print $1}'
     fi
 }
 
@@ -161,467 +116,144 @@ jtype_at() {
     sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$1")', '$(sqlq "$2")');"
 }
 
+# JSON text of the value at the path, empty when the path is missing.
 jraw_at() {
     sqlite3 :memory: <<< "SELECT json('$(sqlq "$1")') -> '$(sqlq "$2")';"
 }
 
-# Value at path as a JSON literal: raw text for objects and arrays, quoted
-# literal for scalars, so it can be re-embedded in a larger JSON document.
-jlit_at() {
-    sqlite3 :memory: <<< "SELECT json('$(sqlq "$1")') -> '$(sqlq "$2")';"
+# SQL value at the path: the bare text of a JSON string.
+jstr_at() {
+    sqlite3 :memory: <<< "SELECT json_extract('$(sqlq "$1")', '$(sqlq "$2")');"
 }
 
-# Canonical compact JSON: object keys recursively sorted by byte order, same
-# shape as serde_json::to_string over serde_json BTreeMap values.
-json_canonical() {
-    local t
-    t=$(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$1")');")
-    case $t in
-        object) __canon_object "$1" ;;
-        array) __canon_array "$1" ;;
-        *) sqlite3 :memory: <<< "SELECT json('$(sqlq "$1")');" ;;
-    esac
+jset() {
+    sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$1")', '$(sqlq "$2")', json('$(sqlq "$3")'));"
 }
 
-__canon_object() {
-    local json=$1 keys k v out="{" first=1
-    keys=$(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$json")') ORDER BY key;") || true
-    while IFS= read -r k; do
-        [[ -n $k ]] || continue
-        v=$(json_canonical "$(jraw_at "$json" "\$.$k")")
-        if [[ $first -eq 0 ]]; then out+=","; fi
-        first=0
-        out+="$(sqlite3 :memory: <<< "SELECT json_quote('$(sqlq "$k")');"):$v"
-    done <<< "$keys"
-    printf '%s}' "$out"
+model_json() {
+    printf '{"id":"%s","model":"%s","name":"%s","capabilities":["vision","tools"],"version":"1.0","_userConfiguredCapabilities":true}' "$1" "$1" "$1"
 }
 
-__canon_array() {
-    local json=$1 n=0 i e out="[" first=1
-    n=$(sqlite3 :memory: <<< "SELECT json_array_length('$(sqlq "$json")');") || n=0
-    for ((i = 0; i < n; i++)); do
-        e=$(sqlite3 :memory: <<< "SELECT json('$(sqlq "$json")') -> '\$[$i]';")
-        if [[ $first -eq 0 ]]; then out+=","; fi
-        first=0
-        out+="$(json_canonical "$e")"
+# Replace the two RCP models by id in a model array, or append them.
+# Callers run it in $(...), where bash turns set -e off.
+upsert_models() {
+    set -e
+    local arr=$1 id i idx
+    [[ $(jtype_at "$arr" '$') == "array" ]] || arr='[]'
+    for id in "$MODEL_SMALL" "$MODEL_LARGE"; do
+        idx=$(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$arr")') WHERE json_extract('$(sqlq "$arr")', fullkey || '.id') = '$id';")
+        for i in ${idx:-#}; do
+            arr=$(jset "$arr" "\$[$i]" "$(model_json "$id")")
+        done
     done
-    printf '%s]' "$out"
+    printf '%s' "$arr"
 }
 
-# 2-space pretty printer matching JSON.stringify(value, null, 2) for compact
-# JSON input. No trailing newline; callers add it.
-json_pretty() {
-    local s=$1 out="" i=0 n=${#1} c d in_str=0 esc=0 ind=""
-    while ((i < n)); do
-        c=${s:i:1}
-        if ((in_str)); then
-            out+=$c
-            if ((esc)); then esc=0
-            elif [[ $c == '\' ]]; then esc=1
-            elif [[ $c == '"' ]]; then in_str=0
-            fi
-            ((i += 1))
-            continue
-        fi
-        case $c in
-            '"')
-                in_str=1
-                out+=$c
-                ;;
-            '{' | '[')
-                d=${s:i+1:1}
-                if [[ $d == '}' || $d == ']' ]]; then
-                    out+=$c$d
-                    ((i += 2))
-                    continue
-                fi
-                ind="$ind  "
-                out+=$c$'\n'"$ind"
-                ;;
-            '}' | ']')
-                ind=${ind#??}
-                out+=$'\n'"$ind"$c
-                ;;
-            ',')
-                out+=","$'\n'"$ind"
-                ;;
-            ':')
-                out+=": "
-                ;;
-            [[:space:]]) ;;
-            *) out+=$c ;;
-        esac
-        ((i += 1))
+# Jan keeps each store in settings.json as a JSON-encoded string.
+store_at() {
+    local v
+    v=$(jstr_at "$1" "\$.\"$2\"")
+    [[ -n $v ]] || v=$3
+    if ! jvalid "$v" || [[ $(jtype_at "$v" '$') != "object" ]]; then
+        die "the $2 entry of the Jan settings is not a JSON object, fix it and rerun the installer"
+    fi
+    printf '%s' "$v"
+}
+
+# $1 settings.json text or empty, $2 API key, $3 1 when this run creates the file.
+# Callers run it in $(...), where bash turns set -e off.
+merge_settings() {
+    set -e
+    local doc=${1:-'{}'} token=$2 created=$3 mp fav p idx i flag=""
+    mp=$(store_at "$doc" model-provider "$NEW_MODEL_PROVIDER")
+    [[ $(jtype_at "$mp" '$.state.providers') == "array" ]] || mp=$(jset "$mp" '$.state.providers' '[]')
+    idx=$(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$mp")', '\$.state.providers') WHERE lower(json_extract('$(sqlq "$mp")', fullkey || '.provider')) = 'rcp' LIMIT 1;")
+    p='{"provider":"RCP","active":true,"models":[]}'
+    [[ -z $idx ]] || p=$(jraw_at "$mp" "\$.state.providers[$idx]")
+    p=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$p")', '\$.provider', 'RCP', '\$.active', json('true'), '\$.models', json('$(sqlq "$(upsert_models "$(jraw_at "$p" '$.models')")")'), '\$.settings', json('$(sqlq "$RCP_SETTINGS")'), '\$.base_url', '$RCP_BASE_URL', '\$.api_key', '$(sqlq "$token")');")
+    mp=$(jset "$mp" "\$.state.providers[${idx:-#}]" "$p")
+    for i in $(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$mp")', '\$.state.deletedModels') WHERE value IN ('$MODEL_SMALL', '$MODEL_LARGE') ORDER BY key DESC;"); do
+        mp=$(sqlite3 :memory: <<< "SELECT json_remove('$(sqlq "$mp")', '\$.state.deletedModels[$i]');")
     done
-    printf '%s' "$out"
+    i=$(jtype_at "$mp" '$.state.selectedModel')
+    if [[ -z $i || $i == "null" ]]; then
+        mp=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$mp")', '\$.state.selectedProvider', 'RCP', '\$.state.selectedModel', json('$(model_json "$MODEL_LARGE")'));")
+    fi
+    fav=$(store_at "$doc" favorite-models "$NEW_FAVORITE_MODELS")
+    fav=$(jset "$fav" '$.state.favoriteModels' "$(upsert_models "$(jraw_at "$fav" '$.state.favoriteModels')")")
+    [[ $created == "1" ]] && flag=", '\$.__settings_migrated_to_backend__', 'true'"
+    sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$doc")', '\$.\"model-provider\"', '$(sqlq "$mp")', '\$.\"favorite-models\"', '$(sqlq "$fav")'$flag);"
 }
 
-# Strip JSONC comments and trailing commas, string-aware, like the GUI's
-# stripJsonc() before merging the global OpenCode config.
-jsonc_strip() {
-    local s=$1 out="" i=0 j=0 n=${#1} c d in_str=0 esc=0 nd
-    while ((i < n)); do
-        c=${s:i:1}
-        d=${s:i+1:1}
-        if ((in_str)); then
-            out+=$c
-            if ((esc)); then esc=0
-            elif [[ $c == '\' ]]; then esc=1
-            elif [[ $c == '"' ]]; then in_str=0
-            fi
-            ((i += 1))
-            continue
-        fi
-        if [[ $c == '"' ]]; then
-            in_str=1
-            out+=$c
-            ((i += 1))
-            continue
-        fi
-        if [[ $c == '/' && $d == '/' ]]; then
-            while ((i < n)) && [[ ${s:i:1} != $'\n' ]]; do ((i += 1)); done
-            continue
-        fi
-        if [[ $c == '/' && $d == '*' ]]; then
-            ((i += 2))
-            while ((i < n)) && [[ ${s:i:1}${s:i+1:1} != '*/' ]]; do ((i += 1)); done
-            ((i += 2))
-            continue
-        fi
-        if [[ $c == ',' ]]; then
-            j=$((i + 1))
-            while ((j < n)); do
-                d=${s:j:1}
-                [[ $d == ' ' || $d == $'\t' || $d == $'\n' || $d == $'\r' ]] || break
-                ((j += 1))
-            done
-            nd=${s:j:1}
-            if [[ $nd == '}' || $nd == ']' ]]; then
-                ((i += 1))
-                continue
-            fi
-        fi
-        out+=$c
-        ((i += 1))
-    done
-    printf '%s' "$out"
+set_channel() {
+    CHANNEL=$1
+    SUFFIX=""
+    [[ $CHANNEL == "nightly" ]] && SUFFIX="-nightly"
+    true
 }
 
-oc_provider_block() {
-    printf '{"name":"RCP AI Inference as a Service","package":"aisdk:@ai-sdk/openai-compatible","settings":{"baseURL":"%s","apiKey":"%s"},"models":{"epfl-aiaas/large":{"name":"RCP AIaaS Large","modelID":"epfl-aiaas/large","capabilities":{"input":["image","text"],"output":["text"]},"cost":{"input":0.1664,"output":0.4991,"cache":{"read":0.0166}},"settings":{}},"epfl-aiaas/small":{"name":"RCP AIaaS Small","modelID":"epfl-aiaas/small","capabilities":{"input":["image","text"],"output":["text"]},"cost":{"input":0.1671,"output":0.5014,"cache":{"read":0.0167}},"settings":{"reasoningEffort":"none"},"variants":[{"id":"none","settings":{"reasoningEffort":"none"}},{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"high","settings":{"reasoningEffort":"high"}},{"id":"xhigh","settings":{"reasoningEffort":"xhigh"}},{"id":"max","settings":{"reasoningEffort":"max"}}]}}}' "$RCP_BASE_URL" "$1"
+choose_channel() {
+    local reply=""
+    printf 'Jan channel: [S]table / [n]ightly:\n' >&2
+    read -r -u "$TTY_FD" reply || die "aborted"
+    if [[ $reply == [Nn]* ]]; then set_channel nightly; else set_channel stable; fi
+    sub "channel: $CHANNEL"
 }
 
-# JS insertion-order merge: $schema first, base keys in order with providers
-# replaced in place (or appended last), the RCP provider replaced wholesale.
-merge_oc_config() {
-    local base=$1 token=$2 block prov_val schema_val k v keys has_prov=0 out
-    block=$(oc_provider_block "$token")
-    prov_val=$(sqlite3 :memory: <<< "SELECT json_set(COALESCE(json_extract('$(sqlq "$base")','$.providers'), json('{}')), '\$.\"$PROVIDER_ID\"', json('$(sqlq "$block")'));")
-    schema_val=$(sqlite3 :memory: <<< "SELECT json_quote(COALESCE(json_extract('$(sqlq "$base")','\$.\"\$schema\"'), '$OC_CONFIG_SCHEMA'));")
-    out='{"$schema":'"$schema_val"
-    keys=$(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$base")');") || true
-    while IFS= read -r k; do
-        [[ -n $k ]] || continue
-        if [[ $k == '$schema' ]]; then continue; fi
-        if [[ $k == "providers" ]]; then
-            has_prov=1
-            out+=',"providers":'"$prov_val"
-            continue
-        fi
-        v=$(jlit_at "$base" "\$.$k")
-        out+=",$(sqlite3 :memory: <<< "SELECT json_quote('$(sqlq "$k")');"):$v"
-    done <<< "$keys"
-    [[ $has_prov -eq 1 ]] || out+=',"providers":'"$prov_val"
-    out+='}'
-    printf '%s' "$out"
+jan_data_root() {
+    local base="${XDG_DATA_HOME:-$HOME/.local/share}"
+    [[ $OS == "macos" ]] && base="$HOME/Library/Application Support"
+    [[ ${JAN_DATA_ROOT:-} == /* ]] && base=$JAN_DATA_ROOT
+    printf '%s/Jan%s\n' "$base" "$SUFFIX"
 }
 
-write_opencode_config() {
-    local token=$1
-    local dir file bak raw stripped base merged existing_norm
-    dir="$HOME/.config/opencode"
-    file="$dir/opencode.json"
-    bak="$dir/opencode.json.bak"
-    mkdir -p "$dir"
-    base='{}'
-    if [[ -f $file ]]; then
-        [[ -f $bak ]] || cp "$file" "$bak"
-        chmod 600 "$bak" 2> /dev/null || true
-        raw=$(cat "$file")
-        stripped=$(jsonc_strip "$raw")
-        if ! jvalid "$stripped"; then
-            die "$file is not valid JSON or JSONC, fix it and rerun the installer"
-        fi
-        if [[ $(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$stripped")');") != "object" ]]; then
-            die "$file is not a JSON object, fix it and rerun the installer"
-        fi
-        base=$(sqlite3 :memory: <<< "SELECT json('$(sqlq "$stripped")');")
+jan_settings_file() {
+    local root folder=${JAN_DATA_FOLDER:-}
+    root=$(jan_data_root)
+    if [[ -z $folder && -f $root/settings.json ]]; then
+        folder=$(jstr_at "$(cat "$root/settings.json")" '$.data_folder' 2> /dev/null || true)
     fi
-    merged=$(merge_oc_config "$base" "$token")
-    existing_norm=$base
-    if [[ $merged == "$existing_norm" ]]; then
-        sub "OpenCode provider config already up to date ($file)"
-        return 0
-    fi
-    printf '%s\n' "$(json_pretty "$merged")" > "$file"
-    chmod 600 "$file"
-    sub "wrote $file (backup at $bak)"
+    printf '%s/settings.json\n' "${folder:-$root/data}"
 }
 
-write_env_store() {
-    local token=$1
-    local file raw base cur entry out vars k vt placed tmp now
-    file="$CONFDIR/env.json"
-    now=$(now_ms)
-    base="{\"schemaVersion\":1,\"updatedAt\":$now,\"variables\":[]}"
-    if [[ -f $file ]]; then
-        raw=$(cat "$file")
-        if ! jvalid "$raw"; then
-            die "$file is not valid JSON, fix or remove it and rerun the installer"
-        fi
-        if [[ $(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$raw")');") != "object" ]]; then
-            die "$file is not a JSON object, fix or remove it and rerun the installer"
-        fi
-        vt=$(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$raw")','\$.variables');")
-        if [[ -n $vt && $vt != "array" ]]; then
-            die "$file holds no variable list, fix or remove it and rerun the installer"
-        fi
-        if [[ $vt == "array" ]] \
-            && [[ $(sqlite3 :memory: <<< "SELECT count(*) FROM json_each('$(sqlq "$raw")','\$.variables') WHERE json_type(value) IS NULL OR json_type(value) != 'object';") != "0" ]]; then
-            die "$file holds a variable that is not an object, fix or remove it and rerun the installer"
-        fi
-        base=$raw
-        cur=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.value') FROM json_each('$(sqlq "$base")','\$.variables') WHERE json_extract(value,'\$.key')='$OPENWORK_ENV_KEY';")
-        if [[ $cur == "$token" ]]; then
-            sub "OpenWork env store already up to date ($file)"
-            return 0
-        fi
-    fi
-    entry="{\"key\":\"$OPENWORK_ENV_KEY\",\"updatedAt\":$now,\"value\":$(sqlite3 :memory: <<< "SELECT json_quote('$token');")}"
-    vars=""
-    placed=0
-    while IFS=$'\t' read -r k v; do
-        # A missing or null key decodes to an empty k: the entry survives
-        # verbatim, like merge_env_store skipping it.
-        [[ -n $k ]] || continue
-        k=$(sqlite3 :memory: <<< "SELECT json_extract('$(sqlq "$k")','\$');")
-        if [[ $placed -eq 0 && $k == "$OPENWORK_ENV_KEY" ]]; then continue; fi
-        if [[ $placed -eq 0 && $k > "$OPENWORK_ENV_KEY" ]]; then
-            vars+=",$entry"
-            placed=1
-        fi
-        vars+=",$v"
-    done < <(sqlite3 -separator $'\t' :memory: <<< "SELECT CASE WHEN json_type(value,'\$.key') == 'text' THEN json_quote(json_extract(value,'\$.key')) ELSE 'null' END, json(value) FROM json_each('$(sqlq "$base")','\$.variables') ORDER BY json_extract(value,'\$.key');") || true
-    if [[ $placed -eq 0 ]]; then vars+=",$entry"; fi
-    # json_set over the existing store, so foreign top-level keys and a non-1
-    # schemaVersion survive, like merge_env_store mutating the object in place.
-    sv=$(sqlite3 :memory: <<< "SELECT CASE WHEN json_type('$(sqlq "$base")','\$.schemaVersion') IN ('integer','real') THEN json_extract('$(sqlq "$base")','\$.schemaVersion') ELSE 1 END;")
-    vars=${vars#,}
-    out=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$base")','\$.schemaVersion',$sv,'\$.updatedAt',$now,'\$.variables', json('[$vars]'));")
-    tmp="$file.tmp"
-    printf '%s\n' "$(json_pretty "$(json_canonical "$out")")" > "$tmp"
-    chmod 600 "$tmp"
-    mv -f "$tmp" "$file"
-    sub "wrote $file"
-}
-
-upsert_row() {
-    local db=$1 table=$2 col=$3 ws_id=$4 value=$5 now=$6
-    sqlite3 -cmd '.timeout 5000' "$db" <<< "INSERT INTO $table (workspace_id, $col, updated_at) VALUES ('$ws_id', '$(sqlq "$value")', $now) ON CONFLICT(workspace_id) DO UPDATE SET $col = excluded.$col, updated_at = excluded.updated_at;"
-}
-
-read_config_row() {
-    local db=$1 table=$2 ws_id=$3
-    sqlite3 -cmd '.timeout 5000' "$db" <<< "SELECT $4 FROM $table WHERE workspace_id = '$ws_id';" 2> /dev/null || true
-}
-
-write_runtime_rows() {
-    local db="$CONFDIR/runtime.sqlite" now
-    now=$(now_ms)
-    sqlite3 -cmd '.timeout 5000' "$db" <<'SQL'
-CREATE TABLE IF NOT EXISTS runtime_opencode_configs (workspace_id TEXT PRIMARY KEY NOT NULL, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS openwork_workspace_configs (workspace_id TEXT PRIMARY KEY NOT NULL, config_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS workspace_default_models (workspace_id TEXT PRIMARY KEY NOT NULL, model_json TEXT NOT NULL, updated_at INTEGER NOT NULL);
-SQL
-    chmod 600 "$db"
-
-    local existing new dt pm ptype
-    existing=$(read_config_row "$db" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)
-    if [[ -z $existing ]]; then
-        new=$ENGINE_GLOBAL_JSON
-    else
-        if ! jvalid "$existing"; then
-            die "runtime.sqlite holds a corrupt row for $ENGINE_GLOBAL_ID, remove it and rerun"
-        fi
-        if [[ $(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$existing")');") != "object" ]]; then
-            die "the OpenWork runtime config row for $ENGINE_GLOBAL_ID is not a JSON object, remove it and rerun"
-        fi
-        ptype=$(jtype_at "$existing" "\$.provider")
-        if [[ $ptype == "object" ]]; then
-            pm=$(sqlite3 :memory: <<< "SELECT json_set(json_extract('$(sqlq "$existing")','\$.provider'), '\$.\"$OPENWORK_PROVIDER_ID\"', json('$(sqlq "$DEFINITION_JSON")'));")
-        elif [[ -n $ptype ]]; then
-            die "the OpenWork runtime config holds no provider map ($ENGINE_GLOBAL_ID has a non-object provider), remove the row and rerun"
-        else
-            pm="{\"$OPENWORK_PROVIDER_ID\":$DEFINITION_JSON}"
-        fi
-        new=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$existing")','\$.provider', json('$(sqlq "$pm")'));")
-        if [[ $(jtype_at "$new" "\$.disabled_providers") != "array" ]]; then
-            new=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$new")','\$.disabled_providers', json('[\"$OPENWORK_FREE_PROVIDER_ID\"]'));")
-        elif ! sqlite3 :memory: <<< "SELECT 1 FROM json_each('$(sqlq "$new")','\$.disabled_providers') WHERE value='$OPENWORK_FREE_PROVIDER_ID';" | grep -q 1; then
-            dt=$(sqlite3 :memory: <<< "SELECT json_group_array(value) FROM (SELECT value FROM json_each('$(sqlq "$new")','\$.disabled_providers') UNION ALL SELECT '$OPENWORK_FREE_PROVIDER_ID');")
-            new=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$new")','\$.disabled_providers', json('$(sqlq "$dt")'));")
-        fi
-        new=$(json_canonical "$new")
-    fi
-    if [[ $new != "$existing" ]]; then
-        upsert_row "$db" runtime_opencode_configs config_json "$ENGINE_GLOBAL_ID" "$new" "$now"
-        sub "wrote the engine global provider row ($ENGINE_GLOBAL_ID)"
-    else
-        sub "engine global provider row already up to date"
-    fi
-
-    local existing_own cur base_own new_own
-    existing_own=$(read_config_row "$db" openwork_workspace_configs "$MACHINE_OWNERSHIP_ID" config_json)
-    cur=""
-    base_own='{}'
-    if [[ -n $existing_own ]]; then
-        if ! jvalid "$existing_own"; then
-            die "the machine ownership row $MACHINE_OWNERSHIP_ID is not valid JSON, remove it and rerun"
-        fi
-        if [[ $(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$existing_own")');") != "object" ]]; then
-            die "the machine ownership row $MACHINE_OWNERSHIP_ID is not a JSON object, remove it and rerun"
-        fi
-        base_own=$existing_own
-        cur=$(sqlite3 :memory: <<< "SELECT json_extract('$(sqlq "$base_own")','\$.\"$OPENWORK_PROVIDER_ID\"');")
-    fi
-    if [[ $cur != "$MACHINE_OWNERSHIP_FP" ]]; then
-        new_own=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$base_own")','\$.\"$OPENWORK_PROVIDER_ID\"','$MACHINE_OWNERSHIP_FP');")
-        new_own=$(json_canonical "$new_own")
-        upsert_row "$db" openwork_workspace_configs config_json "$MACHINE_OWNERSHIP_ID" "$new_own" "$now"
-        sub "wrote the machine provider template ownership row"
-    else
-        sub "machine provider template ownership row already up to date"
-    fi
-}
-
-# Remove provider.epfl-aiaas from a workspace opencode.jsonc, with the same
-# semantics as the GUI heal: comments or invalid JSON stay untouched, a file
-# reduced to only $schema is deleted, rewrites are pretty-printed and sorted.
-heal_workspace_config() {
-    local file content next keys
-    file="$1/opencode.jsonc"
-    [[ -f $file ]] || return 0
-    content=$(cat "$file")
-    if ! jvalid "$content"; then
-        sub "left $file untouched (comments or invalid JSON)"
-        return 0
-    fi
-    if [[ $(sqlite3 :memory: <<< "SELECT json_type('$(sqlq "$content")');") != "object" ]]; then
-        sub "left $file untouched (not a JSON object)"
-        return 0
-    fi
-    if [[ $(jtype_at "$content" "\$.provider") != "object" ]] \
-        || [[ $(jtype_at "$content" "\$.provider.\"$OPENWORK_PROVIDER_ID\"") == "null" ]]; then
-        return 0
-    fi
-    next=$(sqlite3 :memory: <<< "SELECT json_remove('$(sqlq "$content")', '\$.provider.\"$OPENWORK_PROVIDER_ID\"');")
-    if [[ $(sqlite3 :memory: <<< "SELECT count(*) FROM json_each('$(sqlq "$next")','\$.provider');" 2> /dev/null || echo 1) == "0" ]]; then
-        next=$(sqlite3 :memory: <<< "SELECT json_remove('$(sqlq "$next")', '\$.provider');")
-    fi
-    keys=$(sqlite3 :memory: <<< "SELECT count(*) FROM json_each('$(sqlq "$next")') WHERE key != '\$schema';")
-    if [[ $keys == "0" ]]; then
-        rm -f "$file"
-        sub "removed $file (only a schema key remained)"
-        return 0
-    fi
-    printf '%s\n' "$(json_pretty "$(json_canonical "$next")")" > "$file"
-    sub "healed $file (removed the stale $OPENWORK_PROVIDER_ID provider)"
-}
-
-resolve_workspace() {
-    local state_file state v entry ws_id="" ws_path=""
+jan_app() {
     if [[ $OS == "macos" ]]; then
-        state_file="$HOME/Library/Application Support/com.differentai.openwork/openwork-workspaces.json"
+        printf '%s/Jan%s.app\n' "$JAN_APP_DIR" "$SUFFIX"
     else
-        state_file="${XDG_CONFIG_HOME:-$HOME/.config}/com.differentai.openwork/openwork-workspaces.json"
+        printf '%s/Applications/Jan%s.AppImage\n' "$HOME" "$SUFFIX"
     fi
-    if [[ ! -e $state_file ]]; then
-        ws_path="$HOME/OpenWork Chat"
-        mkdir -p "$ws_path" 2> /dev/null || true
-        ws_path=$(canon_path "$ws_path")
-        ws_id="ws_$(printf '%s' "$ws_path" | sha256sum | cut -c1-12)"
-        heal_workspace_config "$ws_path"
-        printf '%s\n' "$ws_id"
+}
+
+desktop_entry() {
+    printf '%s/.local/share/applications/jan%s.desktop\n' "$HOME" "$SUFFIX"
+}
+
+# Path of the installed Jan of the current channel.
+installed_jan() {
+    local app exec_line
+    app=$(jan_app)
+    if [[ $OS == "macos" ]]; then
+        [[ -d $app ]] && printf '%s\n' "$app"
+        return
+    fi
+    if [[ -x $app ]]; then
+        printf '%s\n' "$app"
         return 0
     fi
-    state=$(cat "$state_file")
-    if ! jvalid "$state"; then
-        warn "cannot read $state_file, skipping workspace configuration"
-        return 1
-    fi
-    local key
-    for key in selectedId selectedWorkspaceId activeId activeWorkspaceId watchedId watchedWorkspaceId; do
-        v=$(sqlite3 :memory: <<< "SELECT json_extract('$(sqlq "$state")','\$.\"$key\"');" 2> /dev/null || true)
-        if [[ -n $v && $v != "null" ]]; then
-            ws_id=$v
-            break
-        fi
+    exec_line=$(sed -n 's/^Exec="\([^"]*\)".*/\1/p' "$(desktop_entry)" 2> /dev/null | head -1 || true)
+    [[ $exec_line == *.AppImage && -x $exec_line ]] && printf '%s\n' "$exec_line"
+}
+
+# Linux cuts process names at 15 characters, so match the command line.
+jan_running() {
+    pgrep -f "(^|/)Jan-Desktop$SUFFIX( |\$)" > /dev/null 2>&1
+}
+
+wait_for_jan_quit() {
+    while jan_running; do
+        say "Jan is running. Quit Jan, then press Enter."
+        read -r -u "$TTY_FD" _ || die "aborted"
     done
-    entry=""
-    if [[ -n $ws_id ]]; then
-        entry=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.path')||char(9)||COALESCE(json_extract(value,'\$.workspaceType'),'local') FROM json_each('$(sqlq "$state")','\$.workspaces') WHERE json_extract(value,'\$.id')='$ws_id' LIMIT 1;") || true
-    fi
-    if [[ -z $ws_id ]]; then
-        # No usable selection key: fall back to the first local workspace, like
-        # pick_workspace_id. A selected id missing from workspaces[] keeps its
-        # id (path None in resolve_default_workspace), it only skips the heal.
-        entry=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.id')||char(9)||json_extract(value,'\$.path')||char(9)||COALESCE(json_extract(value,'\$.workspaceType'),'local') FROM json_each('$(sqlq "$state")','\$.workspaces') WHERE COALESCE(json_extract(value,'\$.workspaceType'),'local')='local' LIMIT 1;") || true
-        if [[ -n $entry ]]; then
-            ws_id=$(printf '%s' "$entry" | cut -f1)
-            entry=$(printf '%s' "$entry" | cut -f2-)
-        fi
-    fi
-    if [[ -z $ws_id ]]; then
-        warn "found no workspace in $state_file, skipping workspace configuration"
-        return 1
-    fi
-    if [[ -n $entry ]]; then
-        ws_path=$(printf '%s' "$entry" | cut -f1)
-        local wtype
-        wtype=$(printf '%s' "$entry" | cut -f2)
-        if [[ $wtype == "local" && -n $ws_path ]]; then
-            heal_workspace_config "$ws_path"
-        fi
-    fi
-    printf '%s\n' "$ws_id"
-}
-
-configure_workspace() {
-    local ws_id
-    if ws_id=$(resolve_workspace); then
-        local db="$CONFDIR/runtime.sqlite" now existing_dm
-        now=$(now_ms)
-        existing_dm=$(read_config_row "$db" workspace_default_models "$ws_id" model_json)
-        if [[ $existing_dm != "$MODEL_ROW_JSON" ]]; then
-            upsert_row "$db" workspace_default_models model_json "$ws_id" "$MODEL_ROW_JSON" "$now"
-            sub "set the default model for workspace $ws_id to $OPENWORK_MODEL_LARGE (RCP AIaaS Large)"
-        else
-            sub "default model for workspace $ws_id already up to date"
-        fi
-    fi
-}
-
-disable_telemetry() {
-    local file="$CONFDIR/free-auto-analytics" current=""
-    [[ -f $file ]] && current=$(tr -d '[:space:]' < "$file" || true)
-    if [[ $current != "disabled" ]]; then
-        printf 'disabled' > "$file"
-        chmod 600 "$file"
-        sub "disabled OpenWork telemetry ($file)"
-    else
-        sub "OpenWork telemetry already disabled"
-    fi
-    rm -f "$CONFDIR/free-auto-journey"
 }
 
 check_prereqs() {
@@ -638,9 +270,8 @@ check_prereqs() {
         || die "the sqlite3 binary lacks JSON support (json1), install a full sqlite3 build"
     [[ $(sqlite3 :memory: <<< "SELECT json('{}') -> '\$';") == "{}" ]] \
         || die "the sqlite3 binary lacks the JSON arrow operator (3.38+), install a newer sqlite3"
-    # The GUI stays silent when ldconfig is unavailable; webkit sonames are GUI-only.
     if [[ $OS == "linux" ]] && command -v ldconfig > /dev/null 2>&1 && ! ldconfig -p 2> /dev/null | grep -q "libfuse.so.2"; then
-        warn "libfuse2 is missing, the OpenWork AppImage may need to run with --appimage-extract-and-run"
+        warn "libfuse2 is missing, the Jan AppImage may not start (on Ubuntu: sudo apt install libfuse2)"
     fi
     sub "curl, sqlite3 and the browser opener are present"
     sub "architecture: $OS/$ARCH"
@@ -654,200 +285,60 @@ check_network() {
     fi
 }
 
-engine_triple() {
-    case "$OS:$ARCH" in
-        "macos:aarch64") printf 'aarch64-apple-darwin' ;;
-        "macos:x86_64") printf 'x86_64-apple-darwin' ;;
-        "linux:x86_64") printf 'x86_64-unknown-linux-gnu' ;;
-        "linux:aarch64") printf 'aarch64-unknown-linux-gnu' ;;
-        *) return 1 ;;
-    esac
-}
-
-# Bundled sidecars ship a plain name and a target-triple suffixed copy.
-engine_binary_in() {
-    local dir=$1 name=$2 triple c
-    [[ -d $dir ]] || return 1
-    triple=$(engine_triple) || return 1
-    for c in "$dir/$name" "$dir/$name-$triple"; do
-        if [[ -f $c ]]; then
-            printf '%s\n' "$c"
-            return 0
-        fi
-    done
-    return 1
-}
-
-# Mirrors resolveFreshInstallEngine: this script's own fresh install runs v2, an
-# already present install keeps v1 unless the preview marker or env asks for v2.
-openwork_engine_name() {
-    local preview=${OPENWORK_ENGINE_V2_PREVIEW:-}
-    preview=${preview//[[:space:]]/}
-    if [[ $OPENWORK_FRESH_INSTALL == "1" || -n $preview || -f "$CONFDIR/engine-v2-preview.json" ]]; then
-        printf '%s\n' "$ENGINE_V2"
+# Downloads the Jan package of the current channel to $1, prints the version.
+download_jan() {
+    local dest=$1 release row name url digest final
+    if [[ -n $SUFFIX ]]; then
+        local slug="linux-amd64-appimage"
+        [[ $OS == "macos" ]] && slug="mac-universal"
+        say "downloading Jan nightly ($slug)" >&2
+        final=$(curl -fL --proto-redir =https --max-time "$INSTALL_TIMEOUT" -H "User-Agent: $PORTAL_UA" \
+            -o "$dest" -w '%{url_effective}' "$JAN_NIGHTLY_URL/$slug") || die "could not download the Jan nightly build"
+        [[ $final == https://* && $final != *undefined ]] || die "no Jan nightly build is available for $slug"
+        printf 'nightly\n'
         return 0
     fi
-    printf '%s\n' "$ENGINE_V1"
-}
-
-openwork_appimage() {
-    local dest="$HOME/.local/share/openwork/OpenWork.AppImage" exec_line
-    if [[ -x $dest ]]; then
-        printf '%s\n' "$dest"
-        return 0
-    fi
-    exec_line=$(sed -n 's/^Exec="\([^"]*\)".*/\1/p' "$HOME/.local/share/applications/openwork.desktop" 2> /dev/null | head -1 || true)
-    if [[ $exec_line == *.AppImage && -x $exec_line ]]; then
-        printf '%s\n' "$exec_line"
-        return 0
-    fi
-    return 1
-}
-
-locate_openwork_engine() {
-    local name installed appimage
-    name=$(openwork_engine_name)
-    if [[ $OS == "macos" ]]; then
-        engine_binary_in "$OPENWORK_APP_DIR/Contents/Resources/sidecars" "$name"
-        return $?
-    fi
-    installed="$HOME/.local/share/openwork/resources/sidecars"
-    if engine_binary_in "$installed" "$name"; then
-        return 0
-    fi
-    appimage=$(openwork_appimage) || return 1
-    extract_appimage_engine "$appimage" "$name"
-}
-
-# FUSE-free read of the bundled sidecars out of the AppImage. The temp dir stays
-# until cleanup() so the caller can run the engine it points at.
-extract_appimage_engine() {
-    local appimage=$1 name=$2 sidecars
-    sidecars="$ENGINE_EXTRACT_DIR/squashfs-root/resources/sidecars"
-    rm -rf "$ENGINE_EXTRACT_DIR"
-    mkdir -p "$ENGINE_EXTRACT_DIR" || return 1
-    if ! (cd "$ENGINE_EXTRACT_DIR" && run_with_timeout "$INSTALL_TIMEOUT" "$appimage" --appimage-extract '*sidecars*' > /dev/null 2>&1) \
-        || ! engine_binary_in "$sidecars" "$name"; then
-        rm -rf "$ENGINE_EXTRACT_DIR"
-        return 1
-    fi
-    engine_binary_in "$sidecars" "$name"
-}
-
-repair_opencode_state() {
-    local d f stamp probe
-    local -a dirs=()
-    # Same scan set as database_state_dirs: XDG when set, the usual dir, and
-    # the macOS legacy path on every OS (it simply does not exist on Linux).
-    [[ -n ${XDG_DATA_HOME:-} ]] && dirs+=("${XDG_DATA_HOME}/opencode")
-    dirs+=("$HOME/.local/share/opencode" "$HOME/Library/Application Support/opencode")
-    stamp=$(date +%s)
-    for d in "${dirs[@]}"; do
-        [[ -d $d ]] || continue
-        for f in "$d"/*.db; do
-            [[ -f $f ]] || continue
-            # Foreign like is_foreign: at least one table, none named session.
-            probe=$(sqlite3 "$f" <<< "SELECT CASE WHEN (SELECT count(*) FROM sqlite_master WHERE type='table') > 0 AND NOT EXISTS (SELECT 1 FROM sqlite_master WHERE type='table' AND name='session') THEN 1 ELSE 0 END;" 2> /dev/null || true)
-            if [[ $probe == "1" ]]; then
-                mv "$f" "$f.bak-$stamp"
-                for s in -wal -shm; do
-                    [[ -f $f$s ]] && mv "$f$s" "$f$s.bak-$stamp"
-                done
-                sub "backed up the foreign state database $f"
-            fi
-        done
-    done
-}
-
-github_release_json() {
-    curl -fsSL --max-time "$HTTP_TIMEOUT" -H "Accept: application/vnd.github+json" -H "User-Agent: $PORTAL_UA" "$OPENWORK_RELEASE_API" \
-        || die "could not read the OpenWork release list from GitHub"
-}
-
-verify_sha512() {
-    local file=$1 asset=$2 meta_url=$3 meta expected actual
-    meta=$(mktemp)
-    if ! curl -fsSL --max-time "$HTTP_TIMEOUT" -H "User-Agent: $PORTAL_UA" -o "$meta" "$meta_url"; then
-        rm -f "$meta"
-        warn "the release holds no $asset metadata, checksum skipped"
-        return 0
-    fi
-    expected=$(awk '
-        /^[[:space:]]*-[[:space:]]*url:/ { u=$0; sub(/^[[:space:]]*-[[:space:]]*url:[[:space:]]*/, "", u); name=u }
-        /^[[:space:]]*sha512:/ { h=$0; sub(/^[[:space:]]*sha512:[[:space:]]*/, "", h); print name " " h }
-    ' "$meta" | awk -v n="$asset" '$1 == n {print $2}')
-    rm -f "$meta"
-    if [[ -z $expected ]]; then
-        warn "the metadata lists no sha512 for $asset, checksum skipped"
-        return 0
-    fi
-    if ! expected=$(b64_to_hex "$expected"); then
-        die "the published sha512 for $asset is not valid base64"
-    fi
-    actual=$(sha512_file "$file")
-    if [[ $actual != "$expected" ]]; then
-        die "the downloaded file $asset does not match the published sha512"
-    fi
-    sub "checksum verified for $asset" >&2
-}
-
-download_release_asset() {
-    local release=$1 prefix=$2 suffix=$3 dest=$4
-    local version asset url meta_name
-    version=$(sqlite3 :memory: <<< "SELECT json_extract('$(sqlq "$release")','\$.tag_name');")
-    version=${version#v}
-    asset="${prefix}${version}${suffix}"
-    case $asset in
-        *mac-*) meta_name="latest-mac.yml" ;;
-        *arm64.AppImage) meta_name="latest-linux-arm64.yml" ;;
-        *) meta_name="latest-linux.yml" ;;
-    esac
-    url=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.browser_download_url') FROM json_each('$(sqlq "$release")','\$.assets') WHERE json_extract(value,'\$.name')='$asset' LIMIT 1;")
-    [[ -n $url && $url != "null" ]] || die "the OpenWork release holds no asset named $asset"
-    meta_url=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.browser_download_url') FROM json_each('$(sqlq "$release")','\$.assets') WHERE json_extract(value,'\$.name')='$meta_name' LIMIT 1;")
-    say "downloading $asset" >&2
+    local pattern="_amd64.AppImage"
+    [[ $OS == "macos" ]] && pattern="_universal.dmg"
+    release=$(curl -fsSL --max-time "$HTTP_TIMEOUT" -H "Accept: application/vnd.github+json" -H "User-Agent: $PORTAL_UA" "$JAN_RELEASE_API") \
+        || die "could not read the Jan release list from GitHub"
+    row=$(sqlite3 -separator $'\t' :memory: <<< "SELECT json_extract(value,'\$.name'), json_extract(value,'\$.browser_download_url'), COALESCE(json_extract(value,'\$.digest'),'') FROM json_each('$(sqlq "$release")','\$.assets') WHERE json_extract(value,'\$.name') GLOB 'Jan_*$pattern' LIMIT 1;")
+    IFS=$'\t' read -r name url digest <<< "$row"
+    [[ -n $url ]] || die "the Jan release holds no asset named Jan_<version>$pattern"
+    [[ $digest == sha256:* ]] || die "the Jan release lists no sha256 digest for $name"
+    say "downloading $name" >&2
     curl -fL --max-time "$INSTALL_TIMEOUT" -H "User-Agent: $PORTAL_UA" -o "$dest" "$url" \
         || die "could not download $url"
-    verify_sha512 "$dest" "$asset" "$meta_url"
-    printf '%s\n' "$version"
+    [[ $(sha256_file "$dest") == "${digest#sha256:}" ]] || die "the downloaded file $name does not match the published sha256"
+    sub "checksum verified for $name" >&2
+    jstr_at "$release" '$.tag_name' | sed 's/^v//'
 }
 
 write_desktop_entry() {
-    local appimage=$1 dir icon
-    dir="$HOME/.local/share"
-    icon="application-x-executable"
-    [[ -f "$dir/openwork.png" ]] && icon="$dir/openwork.png"
-    mkdir -p "$dir/applications"
-    cat > "$dir/applications/openwork.desktop" <<EOF
+    local appimage=$1 icon=$2 file
+    file=$(desktop_entry)
+    mkdir -p "${file%/*}"
+    cat > "$file" <<EOF
 [Desktop Entry]
 Type=Application
-Name=OpenWork
+Name=Jan$SUFFIX
 Exec="$appimage"
 Icon=$icon
 Terminal=false
 Categories=Development;
 EOF
-    sub "wrote $dir/applications/openwork.desktop"
+    sub "wrote $file"
 }
 
-install_openwork_linux() {
-    local dest_dir="$HOME/.local/share/openwork" dest="$HOME/.local/share/openwork/OpenWork.AppImage" existing
-    if existing=$(openwork_appimage); then
-        sub "OpenWork is already installed at $existing, skipping"
-        return 0
-    fi
-    local tmp release version
+install_jan_linux() {
+    local dest tmp version icon_tmp biggest f sz png="" icon="application-x-executable"
+    dest=$(jan_app)
     tmp=$(mktemp -d)
-    release=$(github_release_json)
-    local prefix="openwork-linux-arm64-"
-    [[ $ARCH == "x86_64" ]] && prefix="openwork-linux-x86_64-"
-    version=$(download_release_asset "$release" "$prefix" ".AppImage" "$tmp/openwork.AppImage")
-    mkdir -p "$dest_dir"
+    version=$(download_jan "$tmp/jan.AppImage")
+    mkdir -p "${dest%/*}"
     rm -f "$dest"
-    cp "$tmp/openwork.AppImage" "$dest"
+    cp "$tmp/jan.AppImage" "$dest"
     chmod 755 "$dest"
-    printf '%s\n' "$version" > "$dest_dir/OpenWork.version"
-    local icon_tmp biggest f sz icon=""
     icon_tmp=$(mktemp -d)
     (cd "$icon_tmp" && run_with_timeout "$SHORT_TIMEOUT" "$dest" --appimage-extract '*.png' > /dev/null 2>&1) || true
     if [[ -d $icon_tmp/squashfs-root ]]; then
@@ -856,54 +347,52 @@ install_openwork_linux() {
             sz=$(wc -c < "$f")
             if ((sz > biggest)); then
                 biggest=$sz
-                icon=$f
+                png=$f
             fi
         done < <(find "$icon_tmp/squashfs-root" -type f -name '*.png')
-        [[ -n $icon ]] && cp "$icon" "$dest_dir/openwork.png"
+        if [[ -n $png ]]; then
+            icon="$HOME/.local/share/icons/jan$SUFFIX.png"
+            mkdir -p "${icon%/*}"
+            cp "$png" "$icon"
+        fi
     fi
     rm -rf "$icon_tmp" "$tmp"
-    write_desktop_entry "$dest" 
-    sub "installed OpenWork $version at $dest"
+    write_desktop_entry "$dest" "$icon"
+    sub "installed Jan $version at $dest"
 }
 
-install_openwork_macos() {
-    local dest="$OPENWORK_APP_DIR"
-    if [[ -d $dest ]]; then
-        sub "OpenWork is already installed at $dest, skipping"
-        return 0
-    fi
-    local tmp release mp
+install_jan_macos() {
+    local dest tmp mp app version
+    dest=$(jan_app)
     tmp=$(mktemp -d)
     mp="$tmp/mount"
     mkdir -p "$mp"
-    release=$(github_release_json)
-    local prefix="openwork-mac-arm64-"
-    [[ $ARCH == "x86_64" ]] && prefix="openwork-mac-x64-"
-    download_release_asset "$release" "$prefix" ".dmg" "$tmp/openwork.dmg" > /dev/null
-    run_with_timeout "$SHORT_TIMEOUT" hdiutil attach "$tmp/openwork.dmg" -nobrowse -noverify -noautoopen -quiet -mountpoint "$mp" \
-        || { rm -rf "$tmp"; die "could not mount the OpenWork disk image"; }
-    if [[ ! -d "$mp/OpenWork.app" ]]; then
+    version=$(download_jan "$tmp/jan.dmg")
+    run_with_timeout "$SHORT_TIMEOUT" hdiutil attach "$tmp/jan.dmg" -nobrowse -noverify -noautoopen -quiet -mountpoint "$mp" \
+        || { rm -rf "$tmp"; die "could not mount the Jan disk image"; }
+    app=$(find "$mp" -maxdepth 1 -name '*.app' | head -1)
+    if [[ -z $app ]]; then
         hdiutil detach "$mp" -quiet 2> /dev/null || true
         rm -rf "$tmp"
-        die "the OpenWork disk image holds no OpenWork.app"
+        die "the Jan disk image holds no app"
     fi
-    ditto "$mp/OpenWork.app" "$dest"
+    ditto "$app" "$dest"
     run_with_timeout "$SHORT_TIMEOUT" hdiutil detach "$mp" -quiet 2> /dev/null || true
     rm -rf "$tmp"
-    sub "installed OpenWork at $dest"
+    sub "installed Jan $version at $dest"
 }
 
-install_openwork() {
-    step "[2/5] Installing OpenWork"
-    repair_opencode_state
-    # A fresh install runs the v2 sidecar, a present one keeps v1.
-    if [[ $OS == "macos" ]]; then
-        [[ -d $OPENWORK_APP_DIR ]] && OPENWORK_FRESH_INSTALL=0 || OPENWORK_FRESH_INSTALL=1
-        install_openwork_macos
-    else
-        openwork_appimage > /dev/null && OPENWORK_FRESH_INSTALL=0 || OPENWORK_FRESH_INSTALL=1
-        install_openwork_linux
+install_jan() {
+    step "[2/6] Installing Jan"
+    choose_channel
+    local existing
+    if existing=$(installed_jan); then
+        JAN_FRESH_INSTALL=0
+        sub "Jan is already installed at $existing, skipping"
+        return 0
     fi
+    JAN_FRESH_INSTALL=1
+    if [[ $OS == "macos" ]]; then install_jan_macos; else install_jan_linux; fi
 }
 
 probe_session() {
@@ -943,7 +432,7 @@ extract_pasted_session() {
 }
 
 portal_login() {
-    step "[3/5] Signing in to the EPFL portal"
+    step "[3/6] Signing in to the EPFL portal"
     if try_saved_session; then
         return 0
     fi
@@ -1251,20 +740,20 @@ ask_default_value() {
 }
 
 rcp_key_step() {
-    step "[4/5] Selecting an RCP AIaaS key"
+    step "[4/6] Selecting an RCP AIaaS key"
     if [[ -n $MANUAL_TOKEN ]]; then
         sub "using the key secret pasted during sign-in"
         API_TOKEN=$MANUAL_TOKEN
         return 0
     fi
-    local hdr_out keys_json openwork_id
+    local hdr_out keys_json named_id
     hdr_out=$(mktemp)
     keys_json=$(fetch_keys_json "$hdr_out")
     rm -f "$hdr_out"
-    openwork_id=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.id') FROM json_each('$(sqlq "$keys_json")') WHERE json_extract(value,'\$.name')='$DEFAULT_KEY_NAME' AND COALESCE(json_extract(value,'\$.is_application'),0) = 0 AND COALESCE(json_extract(value,'\$.is_legacy'),0) = 0 AND COALESCE(json_extract(value,'\$.is_enabled'),0) = 1 AND COALESCE(json_extract(value,'\$.is_pending'),0) = 0 LIMIT 1;")
-    if [[ -n $openwork_id && $openwork_id != "null" ]]; then
+    named_id=$(sqlite3 :memory: <<< "SELECT json_extract(value,'\$.id') FROM json_each('$(sqlq "$keys_json")') WHERE json_extract(value,'\$.name')='$DEFAULT_KEY_NAME' AND COALESCE(json_extract(value,'\$.is_application'),0) = 0 AND COALESCE(json_extract(value,'\$.is_legacy'),0) = 0 AND COALESCE(json_extract(value,'\$.is_enabled'),0) = 1 AND COALESCE(json_extract(value,'\$.is_pending'),0) = 0 LIMIT 1;")
+    if [[ -n $named_id && $named_id != "null" ]]; then
         sub "reusing the existing key named $DEFAULT_KEY_NAME"
-        reveal_secret "$openwork_id"
+        reveal_secret "$named_id"
         return 0
     fi
     local tsv count choice line id name pool label token
@@ -1307,54 +796,99 @@ fresh_csrf_from_headers() {
     true
 }
 
-write_provider_config() {
-    step "[5/5] Writing the provider configuration"
-    write_opencode_config "$API_TOKEN"
-    write_env_store "$API_TOKEN"
-    write_runtime_rows
-    configure_workspace
-    disable_telemetry
+configure_jan() {
+    step "[5/6] Configuring Jan"
+    wait_for_jan_quit
+    local file doc="" created=0 out
+    file=$(jan_settings_file)
+    if [[ -f $file ]]; then
+        doc=$(cat "$file")
+        if ! jvalid "$doc" || [[ $(jtype_at "$doc" '$') != "object" ]]; then
+            die "$file is not a JSON object, fix it and rerun the installer"
+        fi
+    elif [[ $JAN_FRESH_INSTALL == "1" ]]; then
+        created=1
+    else
+        die "Jan has no settings file yet ($file). Start Jan once, quit it, then rerun the installer."
+    fi
+    out=$(merge_settings "$doc" "$API_TOKEN" "$created")
+    if [[ -n $doc && $out == "$(sqlite3 :memory: <<< "SELECT json('$(sqlq "$doc")');")" ]]; then
+        sub "Jan settings already up to date ($file)"
+        return 0
+    fi
+    mkdir -p "${file%/*}"
+    if [[ -f $file && ! -e $file.bak ]]; then
+        cp "$file" "$file.bak"
+        chmod 600 "$file.bak"
+        sub "saved a backup at $file.bak"
+    fi
+    printf '%s\n' "$out" > "$file.tmp"
+    chmod 600 "$file.tmp"
+    mv -f "$file.tmp" "$file"
+    sub "wrote $file"
 }
 
 smoke_test() {
-    local bin out errf rc
-    if ! bin=$(locate_openwork_engine); then
-        warn "smoke test skipped: OpenWork-managed engine not found"
+    local tmp code body answer
+    say "running the smoke test: $MODEL_SMALL answers one prompt"
+    tmp=$(mktemp)
+    # The key goes through stdin, not argv, so other local users cannot read it.
+    code=$(printf 'Authorization: Bearer %s\n' "$API_TOKEN" | curl -sS --max-time "$SMOKE_TIMEOUT" -o "$tmp" -w '%{http_code}' \
+        -H @- -H "Content-Type: application/json" -H "User-Agent: $PORTAL_UA" \
+        --data "{\"model\":\"$MODEL_SMALL\",\"messages\":[{\"role\":\"user\",\"content\":\"$SMOKE_PROMPT\"}]}" \
+        "$RCP_BASE_URL/chat/completions") || code=""
+    body=$(cat "$tmp")
+    rm -f "$tmp"
+    answer=$(sqlite3 :memory: <<< "SELECT 'ok:' || COALESCE(json_extract('$(sqlq "$body")', '\$.choices[0].message.content'), '') WHERE json_valid('$(sqlq "$body")') AND json_array_length('$(sqlq "$body")', '\$.choices') > 0;" 2> /dev/null || true)
+    if [[ $code == 2* && $answer == ok:* ]]; then
+        answer=${answer#ok:}
+        sub "$MODEL_SMALL answered: ${answer:0:200}"
         return 0
     fi
-    say "running the smoke test: $OC_MODEL_PROVIDER answers one prompt"
-    sub "engine: $bin"
-    errf=$(mktemp)
-    set +e
-    out=$(EPFL_AIAAS_API_KEY="$API_TOKEN" run_with_timeout "$SMOKE_TIMEOUT" "$bin" run --standalone --model "$OC_MODEL_PROVIDER" "$SMOKE_PROMPT" < /dev/null 2> "$errf")
-    rc=$?
-    set -e
-    if [[ $rc -eq 0 && -n ${out//[[:space:]]/} ]]; then
-        local detail=${out}
-        ((${#detail} > 500)) && detail="${detail:0:500}..."
-        sub "$OC_MODEL_PROVIDER answered: $detail"
-        rm -f "$errf"
-        return 0
-    fi
-    warn "smoke test failed (exit code $rc)"
-    # stderr first, then stdout, like the GUI's meaningful_lines.
-    { cat "$errf"; printf '%s\n' "$out"; } | grep -v '^[[:space:]]*$' | head -10 | sed 's/^/    /' || true
-    rm -f "$errf"
-    warn "runtime error, see the output above (auth, model or network)"
+    warn "smoke test failed (HTTP status ${code:-none})"
+    printf '    %s\n' "${body:0:500}" >&2
     return 1
 }
 
+launch_jan() {
+    local app
+    app=$(installed_jan) || { warn "Jan was not found, start it from the applications menu"; return 0; }
+    if [[ $OS == "macos" ]]; then
+        open -a "$app" || warn "could not start Jan, start it from the Applications folder"
+    else
+        nohup "$app" > /dev/null 2>&1 &
+        disown
+    fi
+    sub "started Jan ($app)"
+}
+
 print_summary() {
-    local launch="open -a OpenWork"
-    [[ $OS != "macos" ]] && launch="$HOME/.local/share/openwork/OpenWork.AppImage"
     say ""
     say "==> Summary"
-    sub "OpenWork is installed and configured"
-    sub "provider: RCP AI Inference as a Service ($PROVIDER_ID)"
-    sub "default model: $OPENWORK_MODEL_LARGE (RCP AIaaS Large)"
-    sub "configs: ~/.config/opencode/opencode.json and $CONFDIR"
+    sub "Jan ($CHANNEL) is installed: $(installed_jan || jan_app)"
+    sub "provider: RCP ($RCP_BASE_URL)"
+    sub "models: $MODEL_SMALL and $MODEL_LARGE"
+    sub "settings: $(jan_settings_file)"
     sub "log: $LOG_FILE"
-    sub "launch OpenWork with: $launch"
+    sub "Jan moves the API key to the system keyring on its first start"
+}
+
+detect_platform() {
+    OS=$(uname -s)
+    ARCH=$(uname -m)
+    case $OS in
+        Darwin) OS="macos" ;;
+        Linux) OS="linux" ;;
+        *) die "unsupported operating system: $OS (Linux and macOS only)" ;;
+    esac
+    case $ARCH in
+        x86_64) ;;
+        arm64 | aarch64) ARCH="aarch64" ;;
+        *) die "unsupported architecture: $ARCH" ;;
+    esac
+    if [[ $OS == "linux" && $ARCH == "aarch64" ]]; then
+        die "Jan has no Linux arm64 build"
+    fi
 }
 
 main() {
@@ -1371,18 +905,8 @@ main() {
         printf 'Run it with:\n  bash <(curl -fsSL %s)\n' "$INSTALL_URL"
         exit 1
     fi
-    OS=$(uname -s)
-    ARCH=$(uname -m)
-    case $OS in
-        Darwin) OS="macos" ;;
-        Linux) OS="linux" ;;
-        *) die "unsupported operating system: $OS (Linux and macOS only)" ;;
-    esac
-    case $ARCH in
-        x86_64 | arm64 | aarch64) [[ $ARCH == "arm64" ]] && ARCH="aarch64" ;;
-        *) die "unsupported architecture: $ARCH" ;;
-    esac
-    CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}/openwork"
+    detect_platform
+    CONFDIR="${XDG_CONFIG_HOME:-$HOME/.config}/desktop-ai-installer"
     mkdir -p "$CONFDIR"
     LOG_FILE="$CONFDIR/install.log"
     # GNU sed takes -u, BSD sed takes -l, to keep the masking filter line-buffered.
@@ -1396,24 +920,25 @@ main() {
     trap cleanup EXIT
     trap 'exit 130' INT
 
-    say "OpenWork terminal installer ($(date -u '+%Y-%m-%dT%H:%M:%SZ'))"
-    step "[1/5] Checking prerequisites and network"
+    say "Desktop AI terminal installer ($(date -u '+%Y-%m-%dT%H:%M:%SZ'))"
+    step "[1/6] Checking prerequisites and network"
     check_prereqs
     check_network
-    install_openwork
+    install_jan
     portal_login
     rcp_key_step
-    write_provider_config
+    configure_jan
+    step "[6/6] Testing the key and starting Jan"
     if ! smoke_test; then
         print_summary
         die "the smoke test failed, fix the cause above and rerun the installer"
     fi
+    launch_jan
     print_summary
     say "done"
 }
 
 cleanup() {
-    [[ -n ${ENGINE_EXTRACT_DIR:-} ]] && rm -rf "$ENGINE_EXTRACT_DIR"
     __restore_tty
     exec 1>&- 2>&- || true
     sleep 0.2

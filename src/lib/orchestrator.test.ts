@@ -111,7 +111,7 @@ describe('orchestrator pause point', () => {
             return passed()
           },
         },
-        { id: 'openwork', run: async () => (trace.push('openwork:run'), passed()) },
+        { id: 'jan', run: async () => (trace.push('jan:run'), passed()) },
       ],
       sink,
     )
@@ -120,13 +120,13 @@ describe('orchestrator pause point', () => {
     await new Promise((resolve) => setTimeout(resolve, 5))
 
     expect(trace).toEqual(['rcpKey:waiting'])
-    expect(statuses).toEqual({ welcome: 'passed', rcpKey: 'running', openwork: 'pending' })
+    expect(statuses).toEqual({ welcome: 'passed', rcpKey: 'running', jan: 'pending' })
     expect(flow.state).toBe('running')
 
     release()
     await running
 
-    expect(trace).toEqual(['rcpKey:waiting', 'rcpKey:resumed', 'openwork:run'])
+    expect(trace).toEqual(['rcpKey:waiting', 'rcpKey:resumed', 'jan:run'])
     expect(flow.state).toBe('done')
   })
 })
@@ -192,9 +192,9 @@ describe('orchestrator retry', () => {
           },
         },
         {
-          id: 'openwork',
+          id: 'jan',
           run: async () => {
-            bump('openwork')
+            bump('jan')
             return passed({ ok: true })
           },
         },
@@ -209,16 +209,16 @@ describe('orchestrator retry', () => {
 
     await flow.retry()
 
-    expect(calls).toEqual({ welcome: 1, summary: 2, rcpKey: 1, openwork: 1 })
+    expect(calls).toEqual({ welcome: 1, summary: 2, rcpKey: 1, jan: 1 })
     expect(flow.state).toBe('done')
     expect(flow.failedStep).toBeNull()
     expect(flow.results).toEqual({
       welcome: { status: 'passed', detail: 'ok' },
       summary: { status: 'passed', version: '1.2.3' },
       rcpKey: { status: 'skipped' },
-      openwork: { status: 'passed', ok: true },
+      jan: { status: 'passed', ok: true },
     })
-    expect(onComplete).toEqual(['welcome', 'summary', 'rcpKey', 'openwork'])
+    expect(onComplete).toEqual(['welcome', 'summary', 'rcpKey', 'jan'])
   })
 
   it('clears the failure surface while the failed step reruns', async () => {
@@ -231,7 +231,7 @@ describe('orchestrator retry', () => {
     const flow = createOrchestrator(
       [
         {
-          id: 'openwork',
+          id: 'jan',
           run: async () => {
             attempt += 1
             if (attempt === 1) return failed()
@@ -244,7 +244,7 @@ describe('orchestrator retry', () => {
     )
 
     await flow.start()
-    expect(flow.failedStep).toBe('openwork')
+    expect(flow.failedStep).toBe('jan')
 
     const retrying = flow.retry()
     await new Promise((resolve) => setTimeout(resolve, 5))
@@ -252,7 +252,7 @@ describe('orchestrator retry', () => {
     expect(flow.state).toBe('running')
     expect(flow.failedStep).toBeNull()
     expect(flow.results).toEqual({})
-    expect(statuses).toEqual({ openwork: 'running' })
+    expect(statuses).toEqual({ jan: 'running' })
 
     release()
     await retrying

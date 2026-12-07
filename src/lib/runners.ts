@@ -3,12 +3,12 @@ import type { StepOutcome, StepRun } from './orchestrator'
 import { NETWORK_TIMEOUT_MS, PORTAL_URL } from './links'
 import { DEFAULT_KEY_NAME, chooseKeyBranch, type KeyChoice } from './key-choice'
 import {
-  installOpenwork,
-  configureOpenwork,
+  configureJan,
+  installJan,
+  janStatus,
+  launchJan,
   onBackendLog,
   onPortalLogin,
-  openworkStateStatus,
-  openworkStatus,
   portalClose,
   portalCreateKey,
   portalGetForm,
@@ -18,13 +18,13 @@ import {
   smokeTest,
   type AppError,
   type BackendLog,
+  type Channel,
   type InstallResult,
   type InstallStatus,
   type PortalForm,
   type PortalKeyChoice,
   type PortalLogin,
 } from './ipc'
-import { writeProviderConfig } from './provider-config'
 import { registerSecret } from './trace'
 
 /** Input the rcpKey card must collect before the runner can continue. */
@@ -48,11 +48,9 @@ export interface KeyAnswer {
 
 export interface RunnerBridge {
   results: () => FlowResults
+  channel: () => Channel
   askKeys: (prompt: KeyPrompt) => Promise<KeyAnswer>
 }
-
-/** The provider id inside OpenWork (the OpenCode config uses epfl-rcp-aiaas). */
-const OPENWORK_PROVIDER_ID = 'epfl-aiaas'
 
 const toAppError = (cause: unknown): AppError => {
   const failure = cause as Partial<AppError> | null
@@ -96,7 +94,7 @@ const networkRun = async (emit: (line: string) => void): Promise<StepOutcome> =>
 }
 
 const toolRun = async (
-  id: 'openwork',
+  id: 'jan',
   label: string,
   status: () => Promise<InstallStatus>,
   install: () => Promise<InstallResult>,
@@ -217,11 +215,11 @@ const rcpKeyRun = async (
 
     let choice = chooseKeyBranch({
       units,
-      existingOpenWorkKey: form.existingOpenWorkKey,
+      existingKey: form.existingKey,
       refused: false,
       selectableKeyCount: availableKeys.length,
     })
-    emit(`The portal offers ${units.length} unit(s), existing OpenWork key: ${form.existingOpenWorkKey}`)
+    emit(`The portal offers ${units.length} unit(s), existing ${DEFAULT_KEY_NAME} key: ${form.existingKey}`)
 
     let answer: KeyAnswer = {}
     let unit = choice.unit
@@ -251,7 +249,7 @@ const rcpKeyRun = async (
         if (error.kind === 'portal-refused') {
           choice = chooseKeyBranch({
             units,
-            existingOpenWorkKey: form.existingOpenWorkKey,
+            existingKey: form.existingKey,
             refused: true,
             chosenUnit: unit,
             selectableKeyCount: availableKeys.length,
@@ -280,43 +278,10 @@ const rcpKeyRun = async (
   }
 }
 
-const providerRun = async (
-  bridge: RunnerBridge,
-  emit: (line: string) => void,
-): Promise<StepOutcome> => {
-  const token = bridge.results().rcpKey?.token
-  if (!token) {
-    emit('No RCP key is available')
-    return failed({
-      kind: 'missing-key',
-      message: 'No RCP key is available from the previous step.',
-    })
-  }
-
-  emit('Writing the RCP provider into the OpenCode configuration')
-  const outcome = await writeProviderConfig(token)
-  if (!outcome.ok) {
-    emit(`The OpenCode configuration was not written: ${outcome.detail}`)
-    return failed({ kind: outcome.code, message: outcome.detail })
-  }
-
-  emit(outcome.changed ? `The configuration is written to ${outcome.configPath}` : 'The RCP provider is already configured')
-  return passed({ configPath: outcome.configPath })
-}
-
-const smokeRun = async (
-  bridge: RunnerBridge,
-  freshInstall: boolean,
-  emit: (line: string) => void,
-): Promise<StepOutcome> => {
-  emit('Running the smoke test on the OpenWork engine')
+const smokeRun = async (token: string, emit: (line: string) => void): Promise<StepOutcome> => {
+  emit('Running the smoke test on the RCP inference service')
   try {
-    const result = await smokeTest(bridge.results().rcpKey?.token ?? null, freshInstall)
-    if (result.skipped) {
-      const detail = result.detail ?? 'the OpenWork engine was not found'
-      emit(`The engine check is skipped: ${detail}`)
-      return { status: 'warning', result: { ok: false, detail } }
-    }
+    const result = await smokeTest(token)
     if (result.ok) {
       emit('The smoke test passed')
       return passed({ ok: true, detail: result.detail ?? undefined })
@@ -331,60 +296,41 @@ const smokeRun = async (
 }
 
 const configureRun = async (
+  channel: Channel,
   token: string,
+  freshInstall: boolean,
   emit: (line: string) => void,
 ): Promise<StepOutcome> => {
-  emit('Configuring OpenWork to use the RCP provider')
+  emit('Configuring Jan to use the RCP provider')
   try {
-    const outcome = await configureOpenwork(token)
+    const outcome = await configureJan(channel, token, freshInstall)
     emit(
-      outcome.providerWritten
-        ? `The ${OPENWORK_PROVIDER_ID} provider is written into the OpenWork configuration`
-        : `The ${OPENWORK_PROVIDER_ID} provider is already configured in OpenWork`,
+      outcome.changed
+        ? `The RCP provider is written to ${outcome.settingsPath}`
+        : 'The RCP provider is already configured in Jan',
     )
-    emit(
-      outcome.envWritten
-        ? 'The RCP key is stored in the OpenWork environment store'
-        : 'The RCP key is already stored in the OpenWork environment store',
-    )
-    emit(
-      outcome.analyticsWritten
-        ? 'The OpenWork anonymous usage data is turned off'
-        : 'The OpenWork anonymous usage data is already off',
-    )
-    emit(
-      outcome.workspaceConfigWritten
-        ? `The stale ${OPENWORK_PROVIDER_ID} provider is removed from the workspace opencode.jsonc`
-        : `The workspace opencode.jsonc carries no ${OPENWORK_PROVIDER_ID} provider override`,
-    )
-    emit(
-      outcome.defaultModelWritten
-        ? `The default model is set to ${OPENWORK_PROVIDER_ID}/large`
-        : `The default model ${OPENWORK_PROVIDER_ID}/large is already set`,
-    )
-    return passed({ configDir: outcome.configDir })
+    if (outcome.backup) emit(`The previous settings are kept in ${outcome.backup}`)
+    if (outcome.selectedModelSet) emit('The default model is set to RCP epfl-aiaas/large')
+    return passed({ configPath: outcome.settingsPath })
   } catch (cause) {
-    emit('The OpenWork configuration failed')
-    return failed(toAppError(cause))
+    const error = toAppError(cause)
+    if (error.kind === 'jan-running') emit('Jan is running. Quit Jan, then retry')
+    else if (error.kind === 'jan-needs-first-run') emit('Start Jan once, quit it, then retry')
+    else emit('The Jan configuration failed')
+    return failed(error)
   }
 }
 
-const openworkRun = async (
+const janRun = async (
   bridge: RunnerBridge,
+  installed: { fresh: boolean },
   emit: (line: string) => void,
 ): Promise<StepOutcome> => {
-  try {
-    const state = await openworkStateStatus()
-    if (state.broken) {
-      emit(`The OpenWork database blocks the start: ${state.databases.join(', ')}`)
-      return failed({ kind: 'openwork-broken', message: state.databases.join(', ') })
-    }
-  } catch {
-    // A state probe that does not answer must not block the installation.
-  }
-
-  const install = await toolRun('openwork', 'OpenWork', openworkStatus, installOpenwork, emit)
+  const channel = bridge.channel()
+  const install = await toolRun('jan', 'Jan', () => janStatus(channel), () => installJan(channel), emit)
   if (install.status === 'failed') return install
+  // A retry finds Jan installed, so the first install of this run stays remembered.
+  if (install.status === 'passed') installed.fresh = true
 
   const token = bridge.results().rcpKey?.token
   if (!token) {
@@ -395,20 +341,22 @@ const openworkRun = async (
     })
   }
 
-  const config = await configureRun(token, emit)
+  const config = await configureRun(channel, token, installed.fresh, emit)
   if (config.status === 'failed') return config
 
-  const provider = await providerRun(bridge, emit)
-  if (provider.status === 'failed') return provider
-
-  // An OpenWork installed by this run ships the v2 engine, an older install keeps v1.
-  const smoke = await smokeRun(bridge, install.status === 'passed', emit)
+  const smoke = await smokeRun(token, emit)
   if (smoke.status === 'failed') return smoke
 
-  return {
-    status: smoke.status === 'warning' ? 'warning' : 'passed',
-    result: { ...install.result, ...config.result, ...provider.result, ...smoke.result },
+  const result = { ...install.result, ...config.result, ...smoke.result }
+  emit('Starting Jan')
+  try {
+    await launchJan(channel)
+  } catch (cause) {
+    const detail = toAppError(cause).message
+    emit(`Jan did not start: ${detail}`)
+    return { status: 'warning', result: { ...result, detail } }
   }
+  return passed(result)
 }
 
 export const createRunners = (bridge: RunnerBridge): StepRun[] => {
@@ -417,9 +365,10 @@ export const createRunners = (bridge: RunnerBridge): StepRun[] => {
     run: (emit: (line: string) => void) => Promise<StepOutcome>,
   ): StepRun => ({ id, run: ({ emit }) => run(emit) })
 
+  const installed = { fresh: false }
   return [
     step('network', networkRun),
     step('rcpKey', (emit) => rcpKeyRun(bridge, emit)),
-    step('openwork', (emit) => openworkRun(bridge, emit)),
+    step('jan', (emit) => janRun(bridge, installed, emit)),
   ]
 }

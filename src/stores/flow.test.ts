@@ -34,18 +34,18 @@ const steps = (bridge: RunnerBridge): StepRun[] => [
         showExistingKeys: false,
         unit: null,
         branch: 'existing',
-        suggestedKeyName: 'OpenWork-2',
+        suggestedKeyName: 'DesktopAI-2',
         manual: false,
       })
-      return { status: 'passed', result: { token: answer.token, keyName: 'OpenWork-2' } }
+      return { status: 'passed', result: { token: answer.token, keyName: 'DesktopAI-2' } }
     },
   },
   {
-    id: 'openwork',
+    id: 'jan',
     run: async () => {
       const token = bridge.results().rcpKey?.token
       return token
-        ? { status: 'passed', result: { path: '~/.config/opencode/opencode.json' } }
+        ? { status: 'passed', result: { path: '~/.local/share/Jan/data/settings.json' } }
         : { status: 'failed', error: { kind: 'missing-key', message: 'no token' } }
     },
   },
@@ -80,11 +80,11 @@ describe('flow store', () => {
     expect(store.results.rcpKey).toEqual({
       status: 'passed',
       token: 'tok-123456789',
-      keyName: 'OpenWork-2',
+      keyName: 'DesktopAI-2',
     })
-    expect(store.results.openwork).toEqual({
+    expect(store.results.jan).toEqual({
       status: 'passed',
-      path: '~/.config/opencode/opencode.json',
+      path: '~/.local/share/Jan/data/settings.json',
     })
     expect(trace.statuses.summary).toBe('passed')
   })
@@ -97,7 +97,7 @@ describe('flow store', () => {
       return [
         { id: 'network', run: async () => ({ status: 'passed' }) },
         {
-          id: 'openwork',
+          id: 'jan',
           run: async () => {
             attempts += 1
             return attempts === 1
@@ -112,15 +112,25 @@ describe('flow store', () => {
     await store.start()
 
     expect(store.state.value).toBe('failed')
-    expect(store.failedStep.value).toBe('openwork')
-    expect(store.results.openwork).toEqual({ status: 'failed', detail: 'boom', kind: 'install' })
+    expect(store.failedStep.value).toBe('jan')
+    expect(store.results.jan).toEqual({ status: 'failed', detail: 'boom', kind: 'install' })
 
     await store.retry()
 
     expect(store.state.value).toBe('done')
     expect(store.failedStep.value).toBeNull()
-    expect(store.results.openwork).toEqual({ status: 'passed', version: '1.2.3' })
-    expect(trace.statuses.openwork).toBe('passed')
+    expect(store.results.jan).toEqual({ status: 'passed', version: '1.2.3' })
+    expect(trace.statuses.jan).toBe('passed')
+  })
+
+  it('gives the runners the channel chosen before the start, stable by default', () => {
+    let seen: RunnerBridge | null = null
+    const store = createFlowStore((bridge) => ((seen = bridge), []), sink())
+    const bridge = seen as unknown as RunnerBridge
+
+    expect(bridge.channel()).toBe('stable')
+    store.channel.value = 'nightly'
+    expect(bridge.channel()).toBe('nightly')
   })
 
   it('ignores an answer when no pause is pending', () => {
@@ -142,7 +152,7 @@ describe('flow store', () => {
     store.answerKeys({ token: 'tok-987654321' } as KeyAnswer)
     await running
 
-    expect(prompt.suggestedKeyName).toBe('OpenWork-2')
+    expect(prompt.suggestedKeyName).toBe('DesktopAI-2')
     expect(pressed).toBe(1)
     expect(store.results.rcpKey?.token).toBe('tok-123456789')
   })

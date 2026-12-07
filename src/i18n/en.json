@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "OpenWork Installer"
+    "title": "Desktop AI Installer"
   },
   "locale": {
     "label": "Language",
@@ -9,8 +9,13 @@
   },
   "welcome": {
     "title": "Welcome",
-    "intro": "This tool installs OpenWork on your computer.",
+    "intro": "This tool installs and configures Jan on your computer.",
     "credentials": "You will be asked to enter your EPFL credentials to create or retrieve your LLM inference API key.",
+    "channel": {
+      "label": "Jan version",
+      "stable": "Stable (recommended)",
+      "nightly": "Nightly (daily test build)"
+    },
     "start": "Start"
   },
   "run": {
@@ -21,7 +26,9 @@
       "generic": "Something went wrong: {message}",
       "network": "The EPFL network is not reachable. If you are off campus, connect to the EPFL VPN.",
       "missingKey": "No RCP key is available from the previous step.",
-      "openworkBroken": "The OpenWork database blocks the start. Back it up and clear it, then retry the step."
+      "janRunning": "Jan is open. Quit Jan, then retry.",
+      "janFirstRun": "Start Jan once, quit it, then retry.",
+      "smoke": "The smoke test failed: {detail}"
     }
   },
   "progress": {
@@ -50,8 +57,8 @@
       "premium": "premium"
     },
     "choice": {
-      "title": "An OpenWork key already exists",
-      "text": "Your account may already have an OpenWork key. Reuse the existing key, or create a second key with a new name.",
+      "title": "A DesktopAI key already exists",
+      "text": "Your account may already have a DesktopAI key. Reuse the existing key, or create a second key with a new name.",
       "pasteLabel": "Token of the existing key",
       "paste": "Use the existing key",
       "newNameLabel": "New key name",
@@ -62,16 +69,10 @@
       "intro": "The portal window did not work. Create or copy the key in your browser, then paste the token.",
       "open": "Open the RCP keys page",
       "step1": "Log in to the RCP portal with your EPFL account.",
-      "step2": "Create an OpenWork key, or copy the token of the existing key.",
+      "step2": "Create a DesktopAI key, or copy the token of the existing key.",
       "step3": "Paste the token in the field below.",
       "pasteLabel": "Token",
       "paste": "Use this token"
-    }
-  },
-  "opencode": {
-    "error": {
-      "provider": "The OpenCode configuration was not written: {detail}",
-      "smoke": "The smoke test failed: {detail}"
     }
   },
   "network": {
@@ -79,33 +80,25 @@
   },
   "linux": {
     "prereq": {
-      "missingWebkit": "webkit2gtk-4.1 is missing. OpenWork may not start. Install it with: sudo apt install libwebkit2gtk-4.1-dev",
+      "missingWebkit": "webkit2gtk-4.1 is missing. Jan may not start. Install it with: sudo apt install libwebkit2gtk-4.1-dev",
       "missingFuse": "libfuse2 is missing. The AppImage may not start. Install it with: sudo apt install libfuse2 (libfuse2t64 on Ubuntu 24.04)"
     }
   },
-  "openwork": {
-    "missing": "OpenWork is not installed on this computer.",
-    "stateBrokenTitle": "OpenWork cannot start",
-    "stateBrokenDetail": "OpenWork stops with the message: Database is not empty and has no session table.",
-    "stateBrokenCause": "The cause is a database file that another engine version created. OpenWork expects its own layout in that file, so it stops at start.",
-    "stateBrokenFix": "This setup can move the file to a backup and clear it. OpenWork then creates a new database on its next start. The backup keeps the old content, nothing is deleted.",
-    "stateConsent": "I agree that this setup moves the database file to a backup.",
-    "stateRepair": "Back up and clear",
-    "stateRepairing": "Backing up the database..."
+  "jan": {
+    "missing": "Jan is not installed on this computer."
   },
   "summary": {
     "title": "Summary",
-    "opencode": "OpenCode",
-    "openwork": "OpenWork",
+    "settings": "Jan settings",
+    "jan": "Jan",
     "notInstalled": "Not installed",
     "version": "Version {version}",
-    "skipped": "Skipped (already installed)",
-    "smokeSkipped": "The engine check was skipped because no OpenWork engine was found. The installation is complete.",
     "configPaths": "Config file paths",
     "keyName": "RCP key name",
     "noKey": "No key created",
-    "launch": "Launch OpenWork",
-    "docsLink": "Open the OpenWork documentation",
+    "launch": "Launch Jan",
+    "launchFailed": "Jan did not start: {message}. Use the button below to start it.",
+    "docsLink": "Open the Jan documentation",
     "close": "Close the installer"
   },
   "common": {
@@ -128,7 +121,7 @@
     "welcome": "Welcome",
     "network": "Network check",
     "rcpKey": "RCP key",
-    "openwork": "OpenWork",
+    "jan": "Jan",
     "summary": "Summary"
   }
 }

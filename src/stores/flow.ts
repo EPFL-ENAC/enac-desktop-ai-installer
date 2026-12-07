@@ -7,11 +7,13 @@ import {
   type StepRun,
   type TraceSink,
 } from '../lib/orchestrator'
+import type { Channel } from '../lib/ipc'
 import { createRunners, type KeyAnswer, type KeyPrompt, type RunnerBridge } from '../lib/runners'
 import { trace } from '../lib/trace'
 
 export interface FlowStore {
   results: FlowResults
+  channel: Ref<Channel>
   state: Ref<OrchestratorState>
   failedStep: Ref<StepId | null>
   keyPrompt: Ref<KeyPrompt | null>
@@ -29,6 +31,7 @@ export const createFlowStore = (
   sink: TraceSink = trace,
 ): FlowStore => {
   const results = reactive<FlowResults>({})
+  const channel = ref<Channel>('stable')
   const state = ref<OrchestratorState>('idle')
   const failedStep = ref<StepId | null>(null)
   const keyPrompt = ref<KeyPrompt | null>(null)
@@ -61,7 +64,7 @@ export const createFlowStore = (
     },
   }
 
-  orchestrator = createOrchestrator(steps({ results: () => orchestrator.results, askKeys }), stepSink, {
+  orchestrator = createOrchestrator(steps({ results: () => orchestrator.results, channel: () => channel.value, askKeys }), stepSink, {
     onComplete: () => {
       sink.setStepStatus('summary', 'passed')
       sync()
@@ -88,7 +91,7 @@ export const createFlowStore = (
     resolve?.(answer)
   }
 
-  return { results, state, failedStep, keyPrompt, start, retry, answerKeys }
+  return { results, channel, state, failedStep, keyPrompt, start, retry, answerKeys }
 }
 
 export const flow = createFlowStore((bridge) => createRunners(bridge))

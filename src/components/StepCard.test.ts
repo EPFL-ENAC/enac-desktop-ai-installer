@@ -22,7 +22,7 @@ const SHORT_TOKEN = 'k9z'
 
 const render = (
   detail: string,
-  id: 'openwork' | 'rcpKey' = 'openwork',
+  id: 'jan' | 'rcpKey' = 'jan',
   paused = false,
 ): Promise<string> => {
   const app = createSSRApp({ render: () => h(StepCard, { id, detail, paused }) })
@@ -32,10 +32,11 @@ const render = (
       locale: 'en',
       messages: {
         en: {
-          stepTitles: { openwork: 'OpenWork', rcpKey: 'RCP key' },
+          stepTitles: { jan: 'Jan', rcpKey: 'RCP key' },
           trace: { status: { pending: 'Pending', running: 'Running', warning: 'Warning' } },
           progress: { waiting: 'Waiting for you' },
-          run: { error: { generic: 'Something went wrong: {message}' } },
+          run: { error: { generic: 'Something went wrong: {message}', janRunning: 'Quit Jan, then retry.' } },
+          common: { retry: 'Retry' },
         },
       },
       missingWarn: false,
@@ -56,20 +57,20 @@ describe('StepCard detail', () => {
   })
 
   it('keeps a detail without a token readable', async () => {
-    expect(await render('OpenCode 1.2.3')).toContain('OpenCode 1.2.3')
+    expect(await render('Jan 0.7.0')).toContain('Jan 0.7.0')
   })
 })
 
 describe('StepCard warning mark', () => {
   it('shows a warning card with its warning text and no failure', async () => {
     trace.reset()
-    trace.setStepStatus('openwork', 'warning')
+    trace.setStepStatus('jan', 'warning')
 
-    const markup = await render('no OpenWork engine was found')
+    const markup = await render('Jan did not start')
 
     expect(markup).toContain('step-card-warning')
     expect(markup).toContain('Warning')
-    expect(markup).toContain('no OpenWork engine was found')
+    expect(markup).toContain('Jan did not start')
     expect(markup).not.toContain('card-status-check')
     expect(markup).not.toContain('step-card-failed')
   })
@@ -78,7 +79,7 @@ describe('StepCard warning mark', () => {
 describe('StepCard activity mark', () => {
   it('shows the spinner and aria-busy on the active card', async () => {
     trace.reset()
-    trace.setStepStatus('openwork', 'running')
+    trace.setStepStatus('jan', 'running')
 
     const markup = await render('')
 
@@ -97,7 +98,7 @@ describe('StepCard activity mark', () => {
 
   it('keeps a passed card static', async () => {
     trace.reset()
-    trace.setStepStatus('openwork', 'passed')
+    trace.setStepStatus('jan', 'passed')
 
     const markup = await render('')
 
@@ -149,7 +150,7 @@ const styleBlock = (css: string, selector: string): string => {
 describe('StepCard status palette', () => {
   it('marks a passed card with a check mark', async () => {
     trace.reset()
-    trace.setStepStatus('openwork', 'passed')
+    trace.setStepStatus('jan', 'passed')
 
     expect(await render('')).toContain('card-status-check')
   })
@@ -184,32 +185,43 @@ describe('StepCard status palette', () => {
 
 describe('StepCard error block', () => {
   it('shows no error block when the failed step has no result left', async () => {
-    store.failedStep.value = 'openwork'
+    store.failedStep.value = 'jan'
     store.results = {}
 
-    const markup = await render('', 'openwork')
+    const markup = await render('', 'jan')
 
     expect(markup).not.toContain('Something went wrong')
   })
 
   it('shows no error block for a whitespace-only detail', async () => {
-    store.failedStep.value = 'openwork'
-    store.results = { openwork: { status: 'failed', kind: 'io', detail: '   ' } }
+    store.failedStep.value = 'jan'
+    store.results = { jan: { status: 'failed', kind: 'io', detail: '   ' } }
 
-    const markup = await render('', 'openwork')
+    const markup = await render('', 'jan')
 
     expect(markup).not.toContain('Something went wrong')
   })
 
   it('shows a real error with its message', async () => {
-    store.failedStep.value = 'openwork'
+    store.failedStep.value = 'jan'
     store.results = {
-      openwork: { status: 'failed', kind: 'unexpected', detail: 'the database is locked' },
+      jan: { status: 'failed', kind: 'unexpected', detail: 'the database is locked' },
     }
 
-    const markup = await render('', 'openwork')
+    const markup = await render('', 'jan')
 
     expect(markup).toContain('Something went wrong')
     expect(markup).toContain('the database is locked')
+  })
+
+  it('asks to quit a running Jan and offers the retry', async () => {
+    store.failedStep.value = 'jan'
+    store.results = { jan: { status: 'failed', kind: 'jan-running', detail: 'Jan is running' } }
+
+    const markup = await render('', 'jan')
+
+    expect(markup).toContain('Quit Jan, then retry.')
+    expect(markup).toContain('Retry')
+    expect(markup).not.toContain('Something went wrong')
   })
 })

@@ -1,4 +1,4 @@
-export type StepId = 'welcome' | 'network' | 'rcpKey' | 'openwork' | 'summary'
+export type StepId = 'welcome' | 'network' | 'rcpKey' | 'jan' | 'summary'
 
 export type StepStatus = 'passed' | 'skipped' | 'warning' | 'failed'
 
@@ -7,7 +7,6 @@ export interface StepResult {
   kind?: string
   version?: string
   path?: string
-  configDir?: string
   configPath?: string
   ok?: boolean
   detail?: string
@@ -19,4 +18,4 @@ export type StepDonePayload = Partial<Omit<StepResult, 'status'>> & { status?: S
 
 export type FlowResults = Partial<Record<StepId, StepResult>>
 
-export const STEP_ORDER: readonly StepId[] = ['welcome', 'network', 'rcpKey', 'openwork', 'summary']
+export const STEP_ORDER: readonly StepId[] = ['welcome', 'network', 'rcpKey', 'jan', 'summary']

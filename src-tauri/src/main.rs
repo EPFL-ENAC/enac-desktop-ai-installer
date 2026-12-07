@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 fn main() {
-    openwork_installer_lib::run()
+    desktop_ai_installer_lib::run()
 }

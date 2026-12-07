@@ -10,15 +10,14 @@ const PAGE = fileURLToPath(new URL('../pages/index.html', import.meta.url))
 const README = fileURLToPath(new URL('../README.md', import.meta.url))
 
 const ASSETS = [
-  'OpenWork-Installer-aarch64.AppImage',
-  'OpenWork-Installer-amd64.AppImage',
-  'OpenWork-Installer-universal.dmg',
-  'OpenWork-Installer-x64.exe',
+  'Desktop-AI-Installer-amd64.AppImage',
+  'Desktop-AI-Installer-universal.dmg',
+  'Desktop-AI-Installer-x64.exe',
   'install.sh',
   'SHA256SUMS',
 ]
 
-const STABLE = ASSETS.filter((name) => name.startsWith('OpenWork-Installer-'))
+const STABLE = ASSETS.filter((name) => name.startsWith('Desktop-AI-Installer-'))
 
 const page = readFileSync(PAGE, 'utf8')
 const readme = readFileSync(README, 'utf8')
@@ -26,10 +25,9 @@ const readme = readFileSync(README, 'utf8')
 describe('pickAssets', () => {
   it('maps every platform role to the matching release asset', () => {
     expect(pickAssets(ASSETS)).toEqual({
-      windows: 'OpenWork-Installer-x64.exe',
-      macos: 'OpenWork-Installer-universal.dmg',
-      'linux-x64': 'OpenWork-Installer-amd64.AppImage',
-      'linux-arm64': 'OpenWork-Installer-aarch64.AppImage',
+      windows: 'Desktop-AI-Installer-x64.exe',
+      macos: 'Desktop-AI-Installer-universal.dmg',
+      'linux-x64': 'Desktop-AI-Installer-amd64.AppImage',
     })
   })
 
@@ -40,15 +38,15 @@ describe('pickAssets', () => {
   })
 
   it('fails instead of guessing between two assets for one role', () => {
-    const names = [...ASSETS, 'OpenWork Installer_0.1.0_arm64.AppImage']
+    const names = [...ASSETS, 'Desktop AI Installer_0.1.0_amd64.AppImage']
 
-    expect(() => pickAssets(names)).toThrow(/linux-arm64/)
+    expect(() => pickAssets(names)).toThrow(/linux-x64/)
   })
 
   it('fails on a release that still carries two versioned assets for one role', () => {
     const names = ASSETS.filter((name) => !name.endsWith('.dmg')).concat(
-      'OpenWork Installer_0.1.0_universal.dmg',
-      'OpenWork Installer_0.1.0_aarch64.dmg',
+      'Desktop AI Installer_0.1.0_universal.dmg',
+      'Desktop AI Installer_0.1.0_aarch64.dmg',
     )
 
     expect(() => pickAssets(names)).toThrow(/macos/)
@@ -57,11 +55,11 @@ describe('pickAssets', () => {
 
 describe('assetUrl', () => {
   it('returns a stable name without escaping', () => {
-    expect(assetUrl('OpenWork-Installer-x64.exe')).toBe(
-      'https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/' +
-        'OpenWork-Installer-x64.exe',
+    expect(assetUrl('Desktop-AI-Installer-x64.exe')).toBe(
+      'https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/' +
+        'Desktop-AI-Installer-x64.exe',
     )
-    expect(assetUrl('OpenWork-Installer-x64.exe')).not.toContain('%')
+    expect(assetUrl('Desktop-AI-Installer-x64.exe')).not.toContain('%')
   })
 })
 
@@ -76,10 +74,9 @@ describe('patchPage', () => {
     })
 
     expect(Object.fromEntries(hrefs)).toEqual({
-      windows: assetUrl('OpenWork-Installer-x64.exe'),
-      macos: assetUrl('OpenWork-Installer-universal.dmg'),
-      'linux-x64': assetUrl('OpenWork-Installer-amd64.AppImage'),
-      'linux-arm64': assetUrl('OpenWork-Installer-aarch64.AppImage'),
+      windows: assetUrl('Desktop-AI-Installer-x64.exe'),
+      macos: assetUrl('Desktop-AI-Installer-universal.dmg'),
+      'linux-x64': assetUrl('Desktop-AI-Installer-amd64.AppImage'),
     })
     expect(patched).toBe(
       page.replace(
@@ -102,7 +99,7 @@ describe('patchPage', () => {
   })
 
   it('fails when a page href drifted from the stable name of its role', () => {
-    const drifted = page.replace('OpenWork-Installer-x64.exe', 'OpenWork Installer_0.1.0_x64.exe')
+    const drifted = page.replace('Desktop-AI-Installer-x64.exe', 'Desktop AI Installer_0.1.0_x64.exe')
 
     expect(() => patchPage(drifted, { version: 'v0.1.2', assets })).toThrow(/windows/)
   })

@@ -1,0 +1,91 @@
+{
+  "__settings_migrated_to_backend__": "true",
+  "model-provider": {
+    "state": {
+      "providers": [
+        {
+          "provider": "RCP",
+          "active": true,
+          "models": [
+            {
+              "id": "epfl-aiaas/small",
+              "model": "epfl-aiaas/small",
+              "name": "epfl-aiaas/small",
+              "capabilities": ["vision", "tools"],
+              "version": "1.0",
+              "_userConfiguredCapabilities": true
+            },
+            {
+              "id": "epfl-aiaas/large",
+              "model": "epfl-aiaas/large",
+              "name": "epfl-aiaas/large",
+              "capabilities": ["vision", "tools"],
+              "version": "1.0",
+              "_userConfiguredCapabilities": true
+            }
+          ],
+          "settings": [
+            {
+              "key": "api-key",
+              "title": "API Key",
+              "description": "The OpenAI API uses API keys for authentication. Visit your [API Keys](https://platform.openai.com/account/api-keys) page to retrieve the API key you'll use in your requests.",
+              "controller_type": "input",
+              "controller_props": {
+                "placeholder": "Insert API Key",
+                "value": "",
+                "type": "password",
+                "input_actions": ["unobscure", "copy"]
+              }
+            },
+            {
+              "key": "base-url",
+              "title": "Base URL",
+              "description": "The base endpoint to use. See the [OpenAI API documentation](https://platform.openai.com/docs/api-reference/chat/create) for more information.",
+              "controller_type": "input",
+              "controller_props": {
+                "placeholder": "https://api.openai.com/v1",
+                "value": "https://inference-rcp.epfl.ch/v1"
+              }
+            }
+          ],
+          "base_url": "https://inference-rcp.epfl.ch/v1",
+          "api_key": "sk-test"
+        }
+      ],
+      "selectedProvider": "RCP",
+      "selectedModel": {
+        "id": "epfl-aiaas/large",
+        "model": "epfl-aiaas/large",
+        "name": "epfl-aiaas/large",
+        "capabilities": ["vision", "tools"],
+        "version": "1.0",
+        "_userConfiguredCapabilities": true
+      },
+      "deletedModels": []
+    },
+    "version": 20
+  },
+  "favorite-models": {
+    "state": {
+      "favoriteModels": [
+        {
+          "id": "epfl-aiaas/small",
+          "model": "epfl-aiaas/small",
+          "name": "epfl-aiaas/small",
+          "capabilities": ["vision", "tools"],
+          "version": "1.0",
+          "_userConfiguredCapabilities": true
+        },
+        {
+          "id": "epfl-aiaas/large",
+          "model": "epfl-aiaas/large",
+          "name": "epfl-aiaas/large",
+          "capabilities": ["vision", "tools"],
+          "version": "1.0",
+          "_userConfiguredCapabilities": true
+        }
+      ]
+    },
+    "version": 0
+  }
+}

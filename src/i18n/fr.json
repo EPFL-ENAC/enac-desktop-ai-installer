@@ -1,6 +1,6 @@
 {
   "app": {
-    "title": "OpenWork Installer"
+    "title": "Desktop AI Installer"
   },
   "locale": {
     "label": "Langue",
@@ -9,8 +9,13 @@
   },
   "welcome": {
     "title": "Bienvenue",
-    "intro": "Cet outil installe OpenWork sur votre ordinateur.",
+    "intro": "Cet outil installe et configure Jan sur votre ordinateur.",
     "credentials": "Il vous sera demandé de saisir vos identifiants EPFL pour créer ou récupérer votre clé d'API d'inférence LLM.",
+    "channel": {
+      "label": "Version de Jan",
+      "stable": "Stable (recommandée)",
+      "nightly": "Nightly (version de test quotidienne)"
+    },
     "start": "Commencer"
   },
   "run": {
@@ -21,7 +26,9 @@
       "generic": "Une erreur est survenue : {message}",
       "network": "Le réseau EPFL n'est pas accessible. Si vous êtes hors campus, connectez-vous au VPN EPFL.",
       "missingKey": "Aucune clé RCP n'est disponible depuis l'étape précédente.",
-      "openworkBroken": "La base de données d'OpenWork bloque le démarrage. Sauvegardez-la et videz-la, puis relancez l'étape."
+      "janRunning": "Jan est ouvert. Quittez Jan, puis réessayez.",
+      "janFirstRun": "Démarrez Jan une fois, quittez-le, puis réessayez.",
+      "smoke": "Le test de fonctionnement a échoué : {detail}"
     }
   },
   "progress": {
@@ -50,8 +57,8 @@
       "premium": "premium"
     },
     "choice": {
-      "title": "Une clé OpenWork existe déjà",
-      "text": "Votre compte possède peut-être déjà une clé OpenWork. Réutilisez la clé existante ou créez une seconde clé avec un nouveau nom.",
+      "title": "Une clé DesktopAI existe déjà",
+      "text": "Votre compte possède peut-être déjà une clé DesktopAI. Réutilisez la clé existante ou créez une seconde clé avec un nouveau nom.",
       "pasteLabel": "Jeton de la clé existante",
       "paste": "Utiliser la clé existante",
       "newNameLabel": "Nom de la nouvelle clé",
@@ -62,16 +69,10 @@
       "intro": "La fenêtre du portail n'a pas fonctionné. Créez ou copiez la clé dans votre navigateur, puis collez le jeton.",
       "open": "Ouvrir la page des clés RCP",
       "step1": "Connectez-vous au portail RCP avec votre compte EPFL.",
-      "step2": "Créez une clé OpenWork ou copiez le jeton de la clé existante.",
+      "step2": "Créez une clé DesktopAI ou copiez le jeton de la clé existante.",
       "step3": "Collez le jeton dans le champ ci-dessous.",
       "pasteLabel": "Jeton",
       "paste": "Utiliser ce jeton"
-    }
-  },
-  "opencode": {
-    "error": {
-      "provider": "La configuration d'OpenCode n'a pas été écrite : {detail}",
-      "smoke": "Le test de fonctionnement a échoué : {detail}"
     }
   },
   "network": {
@@ -79,33 +80,25 @@
   },
   "linux": {
     "prereq": {
-      "missingWebkit": "webkit2gtk-4.1 est absent. OpenWork peut ne pas démarrer. Installez-le avec : sudo apt install libwebkit2gtk-4.1-dev",
+      "missingWebkit": "webkit2gtk-4.1 est absent. Jan peut ne pas démarrer. Installez-le avec : sudo apt install libwebkit2gtk-4.1-dev",
       "missingFuse": "libfuse2 est absent. L'AppImage peut ne pas démarrer. Installez-le avec : sudo apt install libfuse2 (libfuse2t64 sur Ubuntu 24.04)"
     }
   },
-  "openwork": {
-    "missing": "OpenWork n'est pas installé sur cet ordinateur.",
-    "stateBrokenTitle": "OpenWork ne démarre pas",
-    "stateBrokenDetail": "OpenWork s'arrête avec le message : Database is not empty and has no session table.",
-    "stateBrokenCause": "La cause est un fichier de base de données créé par une autre version du moteur. OpenWork attend sa propre structure dans ce fichier et s'arrête donc au démarrage.",
-    "stateBrokenFix": "Cette installation peut déplacer le fichier vers une sauvegarde et le vider. OpenWork crée ensuite une nouvelle base de données à son prochain démarrage. La sauvegarde garde l'ancien contenu, rien n'est supprimé.",
-    "stateConsent": "J'accepte que cette installation déplace le fichier de base de données vers une sauvegarde.",
-    "stateRepair": "Sauvegarder et vider",
-    "stateRepairing": "Sauvegarde de la base de données..."
+  "jan": {
+    "missing": "Jan n'est pas installé sur cet ordinateur."
   },
   "summary": {
     "title": "Résumé",
-    "opencode": "OpenCode",
-    "openwork": "OpenWork",
+    "settings": "Paramètres de Jan",
+    "jan": "Jan",
     "notInstalled": "Non installé",
     "version": "Version {version}",
-    "skipped": "Ignoré (déjà installé)",
-    "smokeSkipped": "Le test du moteur a été ignoré, aucun moteur OpenWork n'a été trouvé. L'installation est terminée.",
     "configPaths": "Chemins des fichiers de configuration",
     "keyName": "Nom de la clé RCP",
     "noKey": "Aucune clé créée",
-    "launch": "Lancer OpenWork",
-    "docsLink": "Ouvrir la documentation OpenWork",
+    "launch": "Lancer Jan",
+    "launchFailed": "Jan n'a pas démarré : {message}. Utilisez le bouton ci-dessous pour le démarrer.",
+    "docsLink": "Ouvrir la documentation de Jan",
     "close": "Fermer l'installateur"
   },
   "common": {
@@ -128,7 +121,7 @@
     "welcome": "Bienvenue",
     "network": "Vérification du réseau",
     "rcpKey": "Clé RCP",
-    "openwork": "OpenWork",
+    "jan": "Jan",
     "summary": "Résumé"
   }
 }

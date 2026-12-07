@@ -5,10 +5,11 @@ vi.mock('@tauri-apps/api/core', () => ({ invoke }))
 vi.mock('@tauri-apps/api/event', () => ({ listen }))
 
 import {
-  installOpenwork,
-  launchOpenwork,
+  configureJan,
+  installJan,
+  janStatus,
+  launchJan,
   onPortalLogin,
-  openworkStatus,
   portalClose,
   portalCreateKey,
   portalGetForm,
@@ -16,7 +17,6 @@ import {
   portalStartLogin,
   portalUseKey,
   quitApp,
-  restrictProviderConfig,
   smokeTest,
 } from './ipc'
 
@@ -27,23 +27,24 @@ beforeEach(() => {
 
 describe('ipc wrappers', () => {
   it('maps every command to its Rust name', async () => {
-    await openworkStatus()
-    await installOpenwork()
-    await launchOpenwork()
-    await smokeTest()
+    await janStatus('stable')
+    await installJan('stable')
+    await configureJan('stable', 'tok', false)
+    await launchJan('stable')
+    await smokeTest('tok')
     await portalStartLogin()
     await portalGetForm()
     await portalCreateKey('Alice')
     await portalListKeys()
     await portalUseKey(1462)
     await portalClose()
-    await restrictProviderConfig()
     await quitApp()
 
     expect(invoke.mock.calls.map(([command]) => command)).toEqual([
-      'openwork_status',
-      'install_openwork',
-      'launch_openwork',
+      'jan_status',
+      'install_jan',
+      'configure_jan',
+      'launch_jan',
       'smoke_test',
       'portal_start_login',
       'portal_get_form',
@@ -51,19 +52,23 @@ describe('ipc wrappers', () => {
       'portal_list_keys',
       'portal_use_key',
       'portal_close',
-      'restrict_provider_config',
       'quit_app',
     ])
   })
 
-  it('carries the engine choice and the token to the smoke command', async () => {
-    await smokeTest('tok', true)
+  it('sends the channel, the token and the fresh-install flag', async () => {
+    await janStatus('nightly')
+    expect(invoke).toHaveBeenLastCalledWith('jan_status', { channel: 'nightly' })
 
-    expect(invoke).toHaveBeenLastCalledWith('smoke_test', { token: 'tok', freshInstall: true })
+    await configureJan('nightly', 'tok', true)
+    expect(invoke).toHaveBeenLastCalledWith('configure_jan', {
+      channel: 'nightly',
+      token: 'tok',
+      freshInstall: true,
+    })
 
-    await smokeTest()
-
-    expect(invoke).toHaveBeenLastCalledWith('smoke_test', { token: null, freshInstall: false })
+    await smokeTest('tok')
+    expect(invoke).toHaveBeenLastCalledWith('smoke_test', { token: 'tok' })
   })
 
   it('forwards the portal-login event payload', async () => {

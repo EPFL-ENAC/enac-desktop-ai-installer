@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "OpenWork Installer",
+  "productName": "Desktop AI Installer",
   "version": "0.1.0",
-  "identifier": "ch.epfl.enac.openwork-installer",
+  "identifier": "ch.epfl.enac.desktop-ai-installer",
   "build": {
     "beforeDevCommand": "npm run dev",
     "devUrl": "http://localhost:1420",
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OpenWork Installer",
+        "title": "Desktop AI Installer",
         "width": 960,
         "height": 640,
         "minWidth": 720,

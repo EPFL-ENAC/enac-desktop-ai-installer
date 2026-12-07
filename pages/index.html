@@ -3,10 +3,10 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>OpenWork Installer</title>
+    <title>Desktop AI Installer</title>
     <meta
       name="description"
-      content="Download the OpenWork Installer for Windows, macOS or Linux."
+      content="Download the Desktop AI Installer for Windows, macOS or Linux."
     />
     <style>
       /* Token layer: the only place raw values live. Values from
@@ -284,12 +284,6 @@
         outline-color: var(--primary-active);
       }
 
-      .alternate {
-        display: block;
-        margin-top: var(--space-3);
-        font-size: var(--fs-sm);
-      }
-
       .note {
         margin-top: var(--space-3);
         font-size: var(--fs-sm);
@@ -392,7 +386,7 @@
   <body>
     <header class="masthead">
       <div class="wrap">
-        <p class="wordmark"><span>OpenWork Installer</span></p>
+        <p class="wordmark"><span>Desktop AI Installer</span></p>
         <div class="lang" role="group" aria-label="Language">
           <button type="button" data-lang="en" aria-pressed="true">EN</button>
           <button type="button" data-lang="fr" aria-pressed="false">FR</button>
@@ -402,10 +396,13 @@
 
     <main class="wrap">
       <div class="intro">
-        <h1 data-i18n="title">Install OpenWork with EPFL inference</h1>
-        <p class="lead" data-i18n="lead">
-          The installer creates your RCP API key, installs OpenWork, and connects
-          it to the EPFL inference service.
+        <h1 data-i18n="title">Install Jan with EPFL inference</h1>
+        <p class="lead">
+          <span data-i18n="lead">
+            The installer creates your RCP API key, installs Jan (stable or nightly,
+            as you select) and connects Jan to the EPFL inference service.
+          </span>
+          <a href="https://www.jan.ai" data-i18n="about-jan">About Jan</a>
         </p>
         <p hidden><span data-release-version>0.1.0</span></p>
       </div>
@@ -448,7 +445,7 @@
         <a
           class="btn"
           data-asset="windows"
-          href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/OpenWork-Installer-x64.exe"
+          href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/Desktop-AI-Installer-x64.exe"
           data-i18n="download-windows"
           >Download for Windows</a
         >
@@ -463,7 +460,7 @@
         <a
           class="btn"
           data-asset="macos"
-          href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/OpenWork-Installer-universal.dmg"
+          href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/Desktop-AI-Installer-universal.dmg"
           data-i18n="download-macos"
           >Download for macOS</a
         >
@@ -475,36 +472,25 @@
         <div class="terminal">
           <h3 data-i18n="terminal">Or run it in a terminal</h3>
           <div class="code">
-            <pre data-command>curl -fsSL https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/install.sh | bash</pre>
+            <pre data-command>curl -fsSL https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/install.sh | bash</pre>
             <button type="button" data-copy data-i18n="copy">Copy</button>
           </div>
           <p class="note" data-i18n="note-terminal">
             The shell installer does the same work without a desktop. It is plain bash,
-            it needs curl and sqlite3, and it is safe to run twice.
+            it needs curl and sqlite3 (3.38 or later), and it is safe to run twice.
           </p>
         </div>
       </section>
 
       <section class="panel" id="panel-linux" data-os="linux">
         <h2>Linux</h2>
-        <div class="downloads">
-          <a
-            class="btn"
-            data-asset="linux-x64"
-            data-arch="x64"
-            href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/OpenWork-Installer-amd64.AppImage"
-            data-i18n="download-linux-x64"
-            >Download for Linux x64</a
-          >
-          <a
-            class="alternate"
-            data-asset="linux-arm64"
-            data-arch="arm64"
-            href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/OpenWork-Installer-aarch64.AppImage"
-            data-i18n="download-linux-arm64"
-            >Download for Linux arm64</a
-          >
-        </div>
+        <a
+          class="btn"
+          data-asset="linux-x64"
+          href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/Desktop-AI-Installer-amd64.AppImage"
+          data-i18n="download-linux-x64"
+          >Download for Linux x64</a
+        >
         <p class="note" data-i18n="note-linux">
           The AppImage needs libwebkit2gtk-4.1-0 and libfuse2 (libfuse2t64 on Ubuntu
           24.04 and Debian 13). Make the file executable, then run it.
@@ -513,12 +499,12 @@
         <div class="terminal">
           <h3 data-i18n="terminal">Or run it in a terminal</h3>
           <div class="code">
-            <pre data-command>curl -fsSL https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/install.sh | bash</pre>
+            <pre data-command>curl -fsSL https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/install.sh | bash</pre>
             <button type="button" data-copy data-i18n="copy">Copy</button>
           </div>
           <p class="note" data-i18n="note-terminal">
             The shell installer does the same work without a desktop. It is plain bash,
-            it needs curl and sqlite3, and it is safe to run twice.
+            it needs curl and sqlite3 (3.38 or later), and it is safe to run twice.
           </p>
         </div>
       </section>
@@ -526,10 +512,10 @@
       <p class="verify">
         <span data-i18n="verify">Check the download with</span>
         <a
-          href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases/latest/download/SHA256SUMS"
+          href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases/latest/download/SHA256SUMS"
           >SHA256SUMS</a
         >
-        <a href="https://github.com/EPFL-ENAC/enac-openwork-installer/releases"
+        <a href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer/releases"
           data-i18n="all-releases"
           >All releases</a
         >
@@ -539,7 +525,7 @@
     <footer>
       <div class="wrap">
         <span data-i18n="footer">Made by ENAC-IT4R.</span>
-        <a href="https://github.com/EPFL-ENAC/enac-openwork-installer">GitHub</a>.
+        <a href="https://github.com/EPFL-ENAC/enac-desktop-ai-installer">GitHub</a>.
       </div>
     </footer>
 
@@ -551,10 +537,12 @@
         var panels = Array.prototype.slice.call(document.querySelectorAll('.panel'))
 
         var FR = {
-          title: "Installez OpenWork avec l'inférence EPFL",
+          title: "Installez Jan avec l'inférence EPFL",
           lead:
-            "L'installateur crée votre clé d'API RCP, installe OpenWork, " +
-            "puis le connecte au service d'inférence de l'EPFL.",
+            "L'installateur crée votre clé d'API RCP, installe Jan (version stable " +
+            "ou nightly, selon votre choix), puis le connecte au service d'inférence " +
+            "de l'EPFL.",
+          'about-jan': 'À propos de Jan',
           'download-windows': 'Télécharger pour Windows',
           'note-windows':
             'Fichier .exe 64 bits portable. Le système peut ' +
@@ -568,10 +556,9 @@
           copy: 'Copier',
           'note-terminal':
             'Le script shell fait le même travail sans interface graphique. ' +
-            "C'est du bash simple, il demande curl et sqlite3, et il peut être " +
-            'relancé sans risque.',
+            "C'est du bash simple, il demande curl et sqlite3 (3.38 ou plus récent), " +
+            'et il peut être relancé sans risque.',
           'download-linux-x64': 'Télécharger pour Linux x64',
-          'download-linux-arm64': 'Télécharger pour Linux arm64',
           'note-linux':
             "L'AppImage demande libwebkit2gtk-4.1-0 et libfuse2 (libfuse2t64 sur " +
             'Ubuntu 24.04 et Debian 13). Rendez le fichier exécutable, puis ' +
@@ -673,22 +660,6 @@
 
         var chosen =
           platform(hint) || platform(navigator.userAgent || '') || 'windows'
-
-        var arm =
-          /arm|aarch64/i.test(
-            (navigator.userAgentData && navigator.userAgentData.architecture) || '',
-          ) || /aarch64|arm64/i.test(navigator.userAgent || '')
-
-        var linux = document.getElementById('panel-linux')
-        var downloads = linux.querySelector('.downloads')
-        var x64 = downloads.querySelector('[data-arch="x64"]')
-        var arm64 = downloads.querySelector('[data-arch="arm64"]')
-
-        if (arm) {
-          downloads.insertBefore(arm64, x64)
-          arm64.className = 'btn'
-          x64.className = 'alternate'
-        }
 
         panels.forEach(function (panel) {
           panel.setAttribute('role', 'tabpanel')

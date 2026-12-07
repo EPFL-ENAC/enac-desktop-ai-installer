@@ -64,7 +64,7 @@ describe('RunView progress bar', () => {
   it('counts the completed steps over the three installation steps', async () => {
     trace.setStepStatus('network', 'passed')
     trace.setStepStatus('rcpKey', 'passed')
-    trace.setStepStatus('openwork', 'running')
+    trace.setStepStatus('jan', 'running')
 
     const markup = await render()
 
@@ -99,7 +99,7 @@ describe('RunView progress bar', () => {
   it('counts a warning step as done', async () => {
     trace.setStepStatus('network', 'passed')
     trace.setStepStatus('rcpKey', 'passed')
-    trace.setStepStatus('openwork', 'warning')
+    trace.setStepStatus('jan', 'warning')
 
     const markup = await render()
 
@@ -145,7 +145,7 @@ describe('RunView paused step', () => {
 
   it('spins the active step that works on its own', async () => {
     trace.reset()
-    trace.setStepStatus('openwork', 'running')
+    trace.setStepStatus('jan', 'running')
 
     const markup = await render()
 
@@ -155,7 +155,7 @@ describe('RunView paused step', () => {
 })
 
 describe('RunView step cards', () => {
-  it('renders the network, RCP key and OpenWork cards only', async () => {
+  it('renders the network, RCP key and Jan cards only', async () => {
     trace.reset()
 
     const markup = await render()
@@ -163,7 +163,6 @@ describe('RunView step cards', () => {
     expect(count(markup, 'card-title')).toBe(3)
     expect(markup).toContain(en.stepTitles.network)
     expect(markup).toContain(en.stepTitles.rcpKey)
-    expect(markup).toContain(en.stepTitles.openwork)
-    expect(markup).not.toContain('OpenCode')
+    expect(markup).toContain(en.stepTitles.jan)
   })
 })

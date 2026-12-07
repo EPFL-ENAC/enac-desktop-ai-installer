@@ -4,7 +4,6 @@ import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { EpflButton } from '../kit'
 import RcpKeyCard from '../components/RcpKeyCard.vue'
-import OpenworkRepair from '../components/OpenworkRepair.vue'
 import StepCard from '../components/StepCard.vue'
 import TraceView from '../components/TraceView.vue'
 import type { StepId } from '../lib/flow'
@@ -16,9 +15,9 @@ import SummaryScreen from './steps/SummaryScreen.vue'
 const emit = defineEmits<{ 'open-url': [url: string] }>()
 const { t } = useI18n()
 const router = useRouter()
-const { state, results, keyPrompt, answerKeys, retry } = useFlow()
+const { state, results, keyPrompt, answerKeys } = useFlow()
 
-const SEQUENCE = ['network', 'rcpKey', 'openwork'] as const
+const SEQUENCE = ['network', 'rcpKey', 'jan'] as const
 const total = SEQUENCE.length
 const done = computed(
   () =>
@@ -89,11 +88,7 @@ const detailOf = (id: StepId): string | undefined => {
         </p>
       </StepCard>
 
-      <StepCard id="openwork" :detail="detailOf('openwork')">
-        <template #fallback>
-          <OpenworkRepair v-if="results.openwork?.kind === 'openwork-broken'" @repaired="retry" />
-        </template>
-      </StepCard>
+      <StepCard id="jan" :detail="detailOf('jan')" />
     </div>
 
     <aside class="run-trace">

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Selftest for src-cli/install.sh. Sources the installer with HOME, curl,
-# hdiutil, ditto and the browser openers stubbed, then asserts on the pure
-# helpers, the frozen parity bytes and the end-to-end flows that stay inside
-# the stubbed HOME. The macOS /Applications writing path is not exercised.
+# pgrep, uname, hdiutil, ditto and the browser openers stubbed, then asserts
+# on the helpers and the end-to-end flows that stay inside the stubbed HOME.
+# Needs jq to decode the written settings.json.
 # Run: bash src-cli/install-selftest.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -26,10 +26,13 @@ assert_match() {
         exit 1
     fi
 }
+# Runs in the background: an if condition would turn off set -e in the
+# installer functions and hide a die inside a command substitution.
 assert_fail() {
     local desc=$1
     shift
-    if ( "$@" ) 2> /dev/null; then
+    ( "$@" ) > /dev/null 2>&1 &
+    if wait $!; then
         printf 'FAIL %s: expected a nonzero exit\n' "$desc" >&2
         exit 1
     fi
@@ -38,68 +41,81 @@ assert_fail() {
 
 ST_HOME=$(mktemp -d)
 ST_WORK=$(mktemp -d)
+trap 'rm -rf "$ST_HOME" "$ST_WORK"' EXIT
 ST_CURL_LOG="$ST_WORK/curl.log"
 ST_RELEASE_FILE="$ST_WORK/release.json"
 ST_KEYS_FILE="$ST_WORK/keys.json"
 ST_KEYS_FILE2="$ST_WORK/keys2.json"
 ST_CREATED="$ST_WORK/created"
+ST_RUNNING="$ST_WORK/running"
+ST_NIGHTLY_FINAL=""
+ST_SMOKE_CODE=200
+ST_UNAME_S="Linux"
+ST_UNAME_M="x86_64"
 export HOME="$ST_HOME"
 export XDG_DATA_HOME="$ST_HOME/.local/share"
 export XDG_CONFIG_HOME="$ST_HOME/.config"
+unset JAN_DATA_ROOT JAN_DATA_FOLDER
+FIXTURE="src-tauri/fixtures/jan-settings-fresh.json"
 
-RELEASE_VERSION="1.2.3"
-DMG_ASSET="openwork-mac-arm64-$RELEASE_VERSION.dmg"
-APPIMAGE_ASSET="openwork-linux-x86_64-$RELEASE_VERSION.AppImage"
+RELEASE_VERSION="0.8.8"
+DMG_ASSET="Jan_${RELEASE_VERSION}_universal.dmg"
+APPIMAGE_ASSET="Jan_${RELEASE_VERSION}_amd64.AppImage"
 FAKE_BYTES="fake-binary12345"
-DMG_SHA_B64=$(printf '%s' "$FAKE_BYTES" | openssl dgst -sha512 -binary | openssl base64 -A)
-FAKE_SHA_HEX=$(printf '%s' "$FAKE_BYTES" | openssl dgst -sha512 | awk '{print $NF}')
+FAKE_SHA=$(printf '%s' "$FAKE_BYTES" | sha256sum | awk '{print $1}')
 
-cat > "$ST_RELEASE_FILE" <<EOF
+write_release() {
+    cat > "$ST_RELEASE_FILE" <<EOF
 {"tag_name":"v$RELEASE_VERSION","assets":[
- {"name":"$DMG_ASSET","browser_download_url":"https://example.test/$DMG_ASSET"},
- {"name":"$APPIMAGE_ASSET","browser_download_url":"https://example.test/$APPIMAGE_ASSET"},
- {"name":"latest-mac.yml","browser_download_url":"https://example.test/latest-mac.yml"},
- {"name":"latest-linux.yml","browser_download_url":"https://example.test/latest-linux.yml"}
+ {"name":"Jan_${RELEASE_VERSION}_x64-setup.exe","browser_download_url":"https://example.test/x64-setup.exe","digest":"sha256:00"},
+ {"name":"$DMG_ASSET","browser_download_url":"https://example.test/$DMG_ASSET","digest":"sha256:$1"},
+ {"name":"$APPIMAGE_ASSET","browser_download_url":"https://example.test/$APPIMAGE_ASSET","digest":"sha256:$1"}
 ]}
 EOF
+}
+write_release "$FAKE_SHA"
 cat > "$ST_KEYS_FILE" <<'EOF'
 [{"id":"keys_2","name":"RCP Key","is_enabled":1},{"id":"keys_3","name":"Secondary","is_enabled":1},{"id":"keys_4","name":"Disabled","is_enabled":0},{"id":"keys_5","name":"Pending","is_enabled":1,"is_pending":1},{"id":"keys_6","name":"AppKey","is_enabled":1,"is_application":1},{"id":"keys_7","name":"Old","is_enabled":1,"is_legacy":1},{"id":"keys_8","name":"Premium Key","is_enabled":1,"pool":"PREMIUM"}]
 EOF
 cat > "$ST_KEYS_FILE2" <<'EOF'
-[{"id":"keys_2","name":"RCP Key","is_enabled":1},{"id":"keys_3","name":"Secondary","is_enabled":1},{"id":"keys_4","name":"Disabled","is_enabled":0},{"id":"keys_5","name":"Pending","is_enabled":1,"is_pending":1},{"id":"keys_6","name":"AppKey","is_enabled":1,"is_application":1},{"id":"keys_7","name":"Old","is_enabled":1,"is_legacy":1},{"id":"keys_8","name":"Premium Key","is_enabled":1,"pool":"PREMIUM"},{"id":"keys_9","name":"OpenWork","is_enabled":1}]
+[{"id":"keys_2","name":"RCP Key","is_enabled":1},{"id":"keys_3","name":"Secondary","is_enabled":1},{"id":"keys_4","name":"Disabled","is_enabled":0},{"id":"keys_5","name":"Pending","is_enabled":1,"is_pending":1},{"id":"keys_6","name":"AppKey","is_enabled":1,"is_application":1},{"id":"keys_7","name":"Old","is_enabled":1,"is_legacy":1},{"id":"keys_8","name":"Premium Key","is_enabled":1,"pool":"PREMIUM"},{"id":"keys_9","name":"DesktopAI","is_enabled":1}]
 EOF
-printf -- '- url: %s\n  sha512: %s\n' "$APPIMAGE_ASSET" "$DMG_SHA_B64" > "$ST_WORK/latest-linux.yml"
 
-openwork_mock_curl() {
+mock_curl() {
     local -a args=("$@")
-    local i url="" out="/dev/null" w_fmt="" a
+    local i url="" out="/dev/null" w_fmt="" a code=200 eff
     for ((i = 0; i < ${#args[@]}; i++)); do
         a=${args[i]}
         case $a in
             -o) out=${args[i + 1]}; ((i += 1)) ;;
             -w) w_fmt=${args[i + 1]}; ((i += 1)) ;;
-            http* | example.test*) url=$a ;;
+            http*) url=$a ;;
         esac
     done
     printf '%s\n' "$*" >> "$ST_CURL_LOG"
-    local w_out="" body=""
+    eff=$url
+    local body=""
     case $url in
         *.dmg | *.AppImage) body=$FAKE_BYTES ;;
-        *latest-mac.yml) body=$(printf -- '- url: %s\n  sha512: %s\n' "$DMG_ASSET" "$DMG_SHA_B64") ;;
-        *latest-linux.yml) body=$(cat "$ST_WORK/latest-linux.yml") ;;
-        *"$OPENWORK_RELEASE_API"*) body=$(cat "$ST_RELEASE_FILE") ;;
+        "$JAN_NIGHTLY_URL"/*)
+            body=$FAKE_BYTES
+            eff=${ST_NIGHTLY_FINAL:-https://cdn.example.test/jan-nightly.bin}
+            ;;
+        "$JAN_RELEASE_API") body=$(cat "$ST_RELEASE_FILE") ;;
+        */chat/completions)
+            code=$ST_SMOKE_CODE
+            body='{"choices":[{"message":{"content":"OK"}}]}'
+            [[ $code == 2* ]] || body='{"error":"unauthorized"}'
+            ;;
         *"/aiaas/api/v1/keys")
             if [[ -s $ST_CREATED ]]; then body=$(cat "$ST_KEYS_FILE2"); else body=$(cat "$ST_KEYS_FILE"); fi
             ;;
-        *"$PORTAL_KEYS_PAGE") body="" ;;
-        *"$PORTAL_NEW_KEY_MODAL") body='<html><form method="post" action="/aiaas/create_key"><input type="hidden" name="csrfmiddlewaretoken" value="csrfTOKEN123"><select name="unit"><option value="">---------</option><option value="lab1" selected>Lab One</option><option value="lab2">Lab Two</option></select><select name="pool"><option value="BASIC">Basic</option><option value="PREMIUM">Premium</option></select><select name="usage"><option value="PERSONAL">Personal</option><option value="APPLICATION">Application</option></select></form></html>' ;;
+        "$PORTAL_NEW_KEY_MODAL") body='<html><form method="post" action="/aiaas/create_key"><input type="hidden" name="csrfmiddlewaretoken" value="csrfTOKEN123"><select name="unit"><option value="">---------</option><option value="lab1" selected>Lab One</option><option value="lab2">Lab Two</option></select><select name="pool"><option value="BASIC">Basic</option><option value="PREMIUM">Premium</option></select><select name="usage"><option value="PERSONAL">Personal</option><option value="APPLICATION">Application</option></select></form></html>' ;;
         *"/aiaas/create_key")
             body='created'
             printf '1' > "$ST_CREATED"
             ;;
         *"/aiaas/showsecret") body='<code>sk-aaaa1111bbbb2222cccc3333</code>' ;;
-        *badmeta*) body=$(printf -- '- url: %s\n  sha512: AAAA\n' "$DMG_ASSET") ;;
-        *) body="" ;;
     esac
     if [[ $out != /dev/null ]]; then
         printf '%s' "$body" > "$out"
@@ -107,18 +123,21 @@ openwork_mock_curl() {
         printf '%s' "$body"
     fi
     if [[ -n $w_fmt ]]; then
-        case $url in
-            *"/aiaas/create_key") w_out="200 $PORTAL_BASE/aiaas/create_key" ;;
-            *) w_out="200 $url" ;;
-        esac
-        printf '%s' "$w_out"
+        w_fmt=${w_fmt//'%{http_code}'/$code}
+        printf '%s' "${w_fmt//'%{url_effective}'/$eff}"
     fi
 }
-curl() { openwork_mock_curl "$@"; }
-open() { :; }
+curl() { mock_curl "$@"; }
+open() { printf '%s\n' "$*" >> "$ST_WORK/open.log"; }
 xdg-open() { :; }
 run_with_timeout() { shift; "$@"; }
 timeout() { shift; "$@"; }
+uname() { if [[ $1 == "-s" ]]; then printf '%s\n' "$ST_UNAME_S"; else printf '%s\n' "$ST_UNAME_M"; fi; }
+# Jan runs until the first check, as if the user quit it after the prompt.
+pgrep() {
+    printf '%s\n' "$*" >> "$ST_WORK/pgrep.log"
+    [[ -e $ST_RUNNING ]] && rm -f "$ST_RUNNING"
+}
 hdiutil() {
     local -a args=("$@") mp="" i
     for ((i = 1; i < ${#args[@]}; i++)); do
@@ -126,8 +145,8 @@ hdiutil() {
     done
     case $1 in
         attach)
-            mkdir -p "$mp/OpenWork.app/Contents/MacOS"
-            printf 'macbin' > "$mp/OpenWork.app/Contents/MacOS/OpenWork"
+            mkdir -p "$mp/Jan$SUFFIX.app/Contents/MacOS"
+            printf 'macbin' > "$mp/Jan$SUFFIX.app/Contents/MacOS/Jan-Desktop$SUFFIX"
             ;;
         detach) rm -rf "$mp" ;;
     esac
@@ -138,10 +157,10 @@ ditto() { mkdir -p "$2"; cp -R "$1/." "$2/"; }
 # shellcheck disable=SC1091
 source src-cli/install.sh
 
-openwork_selftest_reset() {
-    rm -rf "$ST_HOME/.config"
-    mkdir -p "$ST_HOME/.config/openwork" "$ST_HOME/Downloads"
-    CONFDIR="$ST_HOME/.config/openwork"
+selftest_reset() {
+    rm -rf "$ST_HOME/.config" "$ST_HOME/.local" "$ST_HOME/Applications" "$ST_WORK/Applications"
+    mkdir -p "$ST_HOME/.config/desktop-ai-installer"
+    CONFDIR="$ST_HOME/.config/desktop-ai-installer"
     # fixture globals for the stubbed environment, read by the installer at runtime
     # shellcheck disable=SC2034
     LOG_FILE="$CONFDIR/install.log"
@@ -149,109 +168,261 @@ openwork_selftest_reset() {
     SESSION_HEADER="" SESSION_CSRF="" MANUAL_TOKEN="" API_TOKEN="" REVEAL_KEY_ID=""
     # shellcheck disable=SC2034
     FORM_URL="" MODAL_CSRF="" UNITS_TSV=""
+    # shellcheck disable=SC2034
+    OS="linux" ARCH="x86_64" JAN_FRESH_INSTALL=0
+    set_channel stable
     : > "$ST_CURL_LOG"
-    rm -f "$ST_CREATED"
+    rm -f "$ST_CREATED" "$ST_RUNNING"
 }
-openwork_selftest_reset
+selftest_reset
 
-# 1. json helpers round-trip
-out=$(json_canonical '{"b":1,"a":{"z":true,"y":[2,1]},"c":null}')
-assert_eq "json_canonical sorts recursively" "$out" '{"a":{"y":[2,1],"z":true},"b":1,"c":null}'
-out=$(json_canonical '[]')
-assert_eq "json_canonical empty array" "$out" '[]'
-out=$(jsonc_strip '{"a":1, /* c */ "b": [1, 2,], }')
-assert_eq "jsonc_strip drops comments and trailing commas" "$out" '{"a":1,  "b": [1, 2] }'
-assert_eq "jsonc_strip output parses" "$(sqlite3 :memory: "SELECT json_valid('$(sqlq "$out")');")" "1"
-out=$(json_pretty '{"a":[1,2],"b":{"c":"x\"y"}}')
-PRETTY_EXPECT=$'{\n  "a": [\n    1,\n    2\n  ],\n  "b": {\n    "c": "x\\"y"\n  }\n}'
-assert_eq "json_pretty 2-space shape" "$out" "$PRETTY_EXPECT"
-assert_eq "b64_to_hex" "$(b64_to_hex "$DMG_SHA_B64")" "$FAKE_SHA_HEX"
-assert_fail "b64_to_hex rejects junk" b64_to_hex "not-base64!!"
+decode() {
+    jq -S 'with_entries(if .key == "__settings_migrated_to_backend__" then . else .value |= fromjson end)' "$1"
+}
 
-# 2. frozen parity bytes: definition fingerprints to the pinned ownership hash
-FP=$(DEFINITION="$DEFINITION_JSON" python3 -c '
-import hashlib, json, os, sys
-value = json.loads(os.environ["DEFINITION"])
-def canon(v):
-    if isinstance(v, dict):
-        return "{" + ",".join(json.dumps(k) + ":" + canon(x) for k, x in sorted(v.items())) + "}"
-    if isinstance(v, list):
-        return "[" + ",".join(canon(x) for x in v) + "]"
-    return json.dumps(v)
-sys.stdout.write(canon(value))
-')
-assert_eq "definition canonical bytes equal the input" "$FP" "$DEFINITION_JSON"
-HASH=$(printf '%s' "$FP" | sha256sum | awk '{print $1}')
-assert_eq "definition sha256 equals the machine ownership fingerprint" "$HASH" "$MACHINE_OWNERSHIP_FP"
-assert_eq "engine global frozen bytes" "$ENGINE_GLOBAL_JSON" "{\"disabled_providers\":[\"openwork-free\"],\"provider\":{\"epfl-aiaas\":$DEFINITION_JSON}}"
-assert_eq "default model row frozen bytes" "$MODEL_ROW_JSON" '{"modelID":"epfl-aiaas/large","providerID":"epfl-aiaas"}'
+# 1. platform: arm64 Linux stops, arm64 macOS and x64 Linux pass
+assert_match "linux arm64 stops" "$( (ST_UNAME_M=aarch64 detect_platform) 2>&1 || true)" 'Jan has no Linux arm64 build'
+assert_fail "linux arm64 exits nonzero" eval 'ST_UNAME_M=arm64 detect_platform'
+ST_UNAME_S=Darwin ST_UNAME_M=arm64 detect_platform
+assert_eq "macOS arm64 accepted" "$OS/$ARCH" "macos/aarch64"
+detect_platform
+assert_eq "linux x64 accepted" "$OS/$ARCH" "linux/x86_64"
 
-# 3. merge over an empty base: schema first, providers nested, token in place
-out=$(merge_oc_config '{}' 'tok')
-assert_eq "fresh merge shape" "$out" '{"$schema":"https://opencode.ai/config.json","providers":{"epfl-rcp-aiaas":'"$(oc_provider_block 'tok')"'}}'
+# 2. channel prompt: stable by default, nightly on n
+choose_channel <<< "" > /dev/null 2>&1
+assert_eq "empty reply picks stable" "$CHANNEL/$SUFFIX" "stable/"
+choose_channel <<< "n" > /dev/null 2>&1
+assert_eq "n picks nightly" "$CHANNEL/$SUFFIX" "nightly/-nightly"
+choose_channel <<< "S" > /dev/null 2>&1
+assert_eq "S picks stable" "$CHANNEL" "stable"
 
-# 4. merge over an existing base preserves insertion order and replaces wholesale
-out=$(merge_oc_config '{"model":"x","theme":"dark","providers":{"other":{}}}' 'tok2')
-assert_match "merge keeps leading base keys" "$out" '^\{"\$schema":"https://opencode.ai/config.json","model":"x","theme":"dark","providers":\{"other":\{\},"epfl-rcp-aiaas":'
-assert_match "merge replaces the rcp provider" "$out" '"apiKey":"tok2"'
+# 3. Jan paths per channel and override
+selftest_reset
+assert_eq "linux stable settings" "$(jan_settings_file)" "$XDG_DATA_HOME/Jan/data/settings.json"
+set_channel nightly
+assert_eq "linux nightly settings" "$(jan_settings_file)" "$XDG_DATA_HOME/Jan-nightly/data/settings.json"
+assert_eq "macOS nightly data root" "$(OS=macos jan_data_root)" "$HOME/Library/Application Support/Jan-nightly"
+assert_eq "JAN_DATA_ROOT replaces the base" "$(JAN_DATA_ROOT=/srv/x jan_data_root)" "/srv/x/Jan-nightly"
+assert_eq "relative JAN_DATA_ROOT ignored" "$(JAN_DATA_ROOT=rel jan_data_root)" "$XDG_DATA_HOME/Jan-nightly"
+mkdir -p "$XDG_DATA_HOME/Jan-nightly"
+printf '{"data_folder":"/data/jan folder"}' > "$XDG_DATA_HOME/Jan-nightly/settings.json"
+assert_eq "data_folder followed" "$(jan_settings_file)" "/data/jan folder/settings.json"
+assert_eq "JAN_DATA_FOLDER wins" "$(JAN_DATA_FOLDER=/env/dir jan_settings_file)" "/env/dir/settings.json"
+assert_eq "linux nightly app" "$(jan_app)" "$HOME/Applications/Jan-nightly.AppImage"
+assert_eq "linux nightly desktop entry" "$(desktop_entry)" "$HOME/.local/share/applications/jan-nightly.desktop"
+assert_eq "macOS stable app" "$(OS=macos SUFFIX='' JAN_APP_DIR=/Applications jan_app)" "/Applications/Jan.app"
 
-# 5. oc_provider_block content is byte-identical to the frozen provider definition
-BLOCK=$(oc_provider_block '{env:EPFL_AIAAS_API_KEY}')
-EXPECTED_BLOCK=$(printf '{"name":"RCP AI Inference as a Service","package":"aisdk:@ai-sdk/openai-compatible","settings":{"baseURL":"%s","apiKey":"{env:EPFL_AIAAS_API_KEY}"},"models":{"epfl-aiaas/large":{"name":"RCP AIaaS Large","modelID":"epfl-aiaas/large","capabilities":{"input":["image","text"],"output":["text"]},"cost":{"input":0.1664,"output":0.4991,"cache":{"read":0.0166}},"settings":{}},"epfl-aiaas/small":{"name":"RCP AIaaS Small","modelID":"epfl-aiaas/small","capabilities":{"input":["image","text"],"output":["text"]},"cost":{"input":0.1671,"output":0.5014,"cache":{"read":0.0167}},"settings":{"reasoningEffort":"none"},"variants":[{"id":"none","settings":{"reasoningEffort":"none"}},{"id":"low","settings":{"reasoningEffort":"low"}},{"id":"high","settings":{"reasoningEffort":"high"}},{"id":"xhigh","settings":{"reasoningEffort":"xhigh"}},{"id":"max","settings":{"reasoningEffort":"max"}}]}}}' "$RCP_BASE_URL")
-assert_eq "provider block bytes" "$BLOCK" "$EXPECTED_BLOCK"
+# 4. Linux stable install: digest checked, AppImage and desktop entry, then skipped
+selftest_reset
+install_jan <<< "" > "$ST_WORK/out" 2>&1
+assert_eq "stable AppImage bytes" "$(cat "$HOME/Applications/Jan.AppImage")" "$FAKE_BYTES"
+assert_match "digest verified" "$(cat "$ST_WORK/out")" "checksum verified for $APPIMAGE_ASSET"
+assert_match "version reported" "$(cat "$ST_WORK/out")" "installed Jan $RELEASE_VERSION at"
+assert_match "desktop entry exec" "$(cat "$HOME/.local/share/applications/jan.desktop")" "Exec=\"$HOME/Applications/Jan.AppImage\""
+assert_eq "fresh install flagged" "$JAN_FRESH_INSTALL" "1"
+: > "$ST_CURL_LOG"
+install_jan <<< "" > "$ST_WORK/out" 2>&1
+assert_match "second run skips" "$(cat "$ST_WORK/out")" 'already installed'
+assert_eq "second run downloads nothing" "$(grep -c . "$ST_CURL_LOG" || true)" "0"
+assert_eq "present install not fresh" "$JAN_FRESH_INSTALL" "0"
 
-# 6. write_opencode_config writes the JSON.stringify shape, then is idempotent
-write_opencode_config 'sk-tok'
-FILE="$ST_HOME/.config/opencode/opencode.json"
-assert_match "config written with schema line first" "$(head -1 "$FILE")" '^\{$'
-assert_match "config holds the token" "$(grep -c '"apiKey": "sk-tok"' "$FILE")" '1'
-MT1=$(stat -c %Y "$FILE")
-write_opencode_config 'sk-tok'
-assert_eq "second write is a no-op" "$(stat -c %Y "$FILE")" "$MT1"
-write_opencode_config 'sk-tok-2'
-assert_match "token rotated in place" "$(grep -c '"apiKey": "sk-tok-2"' "$FILE")" '1'
+# 5. a wrong digest stops the install
+selftest_reset
+write_release "deadbeef"
+assert_fail "digest mismatch dies" install_jan_linux
+assert_eq "no AppImage after a bad digest" "$([[ -e $HOME/Applications/Jan.AppImage ]] && echo present || echo absent)" "absent"
+write_release "$FAKE_SHA"
 
-# 7. key list filtering: pending, disabled, legacy and application keys drop out
+# 6. Linux nightly install, and the undefined nightly URL failure
+selftest_reset
+install_jan <<< "n" > /dev/null 2>&1
+assert_eq "nightly AppImage bytes" "$(cat "$HOME/Applications/Jan-nightly.AppImage")" "$FAKE_BYTES"
+assert_eq "nightly desktop entry" "$([[ -f $HOME/.local/share/applications/jan-nightly.desktop ]] && echo yes)" "yes"
+assert_match "nightly slug" "$(cat "$ST_CURL_LOG")" "$JAN_NIGHTLY_URL/linux-amd64-appimage"
+assert_eq "stable left alone" "$([[ -e $HOME/Applications/Jan.AppImage ]] && echo present || echo absent)" "absent"
+selftest_reset
+set_channel nightly
+ST_NIGHTLY_FINAL="https://app.jan.ai/download/undefined"
+assert_fail "undefined nightly URL dies" install_jan_linux
+ST_NIGHTLY_FINAL=""
+
+# 7. macOS install per channel into an overridable app dir
+selftest_reset
+JAN_APP_DIR="$ST_WORK/Applications"
+OS=macos
+install_jan <<< "" > /dev/null 2>&1
+assert_eq "macOS stable app" "$(cat "$JAN_APP_DIR/Jan.app/Contents/MacOS/Jan-Desktop")" "macbin"
+install_jan <<< "n" > /dev/null 2>&1
+assert_eq "macOS nightly app" "$(cat "$JAN_APP_DIR/Jan-nightly.app/Contents/MacOS/Jan-Desktop-nightly")" "macbin"
+assert_match "nightly mac slug" "$(cat "$ST_CURL_LOG")" "$JAN_NIGHTLY_URL/mac-universal"
+launch_jan > /dev/null
+assert_match "macOS launch opens the app" "$(cat "$ST_WORK/open.log")" "-a $JAN_APP_DIR/Jan-nightly.app"
+
+# 8. fresh settings equal the fixture, mode 600, second run changes nothing
+selftest_reset
+JAN_FRESH_INSTALL=1
+API_TOKEN="sk-test"
+configure_jan > /dev/null
+SETTINGS="$XDG_DATA_HOME/Jan/data/settings.json"
+assert_eq "fresh merge equals the fixture" "$(decode "$SETTINGS")" "$(jq -S . "$FIXTURE")"
+assert_eq "settings mode 600" "$(stat -c %a "$SETTINGS")" "600"
+assert_eq "model-provider is stored as a string" "$(jq -r '."model-provider" | type' "$SETTINGS")" "string"
+INODE=$(stat -c %i "$SETTINGS")
+out=$(configure_jan)
+assert_match "second run reports no change" "$out" 'already up to date'
+assert_eq "second run keeps the file" "$(stat -c %i "$SETTINGS")" "$INODE"
+assert_eq "no backup for a created file" "$([[ -e $SETTINGS.bak ]] && echo present || echo absent)" "absent"
+
+# 9. Jan installed before without settings.json stops with the first-run message
+selftest_reset
+API_TOKEN="sk-test"
+assert_match "first-run message" "$( (configure_jan) 2>&1 || true)" 'Start Jan once, quit it, then rerun the installer'
+assert_fail "first-run stop exits nonzero" configure_jan
+
+# 10. merge into an existing file: other providers, rcp in another case,
+# selected model, deleted models, favorites and foreign keys
+selftest_reset
+mkdir -p "${SETTINGS%/*}"
+jq -n '{
+  "theme": "{\"mode\":\"dark\"}",
+  "model-provider": ({state: {
+      providers: [
+        {provider: "openai", active: true, models: [{id: "gpt-x"}], api_key: "sk-openai1234"},
+        {provider: "Rcp", active: false, models: [{id: "custom"}, {id: "epfl-aiaas/small", name: "old"}], api_key: "sk-old12345678"}
+      ],
+      selectedProvider: "openai", selectedModel: {id: "gpt-x"},
+      deletedModels: ["epfl-aiaas/small", "other", "epfl-aiaas/large"]},
+    version: 7} | tojson),
+  "favorite-models": ({state: {favoriteModels: [{id: "gpt-x"}]}, version: 3} | tojson)
+}' > "$SETTINGS"
+chmod 644 "$SETTINGS"
+ORIGINAL=$(cat "$SETTINGS")
+API_TOKEN="sk-new"
+configure_jan > /dev/null
+D=$(decode "$SETTINGS")
+assert_eq "other provider kept" "$(jq -c '."model-provider".state.providers[0]' <<< "$D")" '{"active":true,"api_key":"sk-openai1234","models":[{"id":"gpt-x"}],"provider":"openai"}'
+assert_eq "no provider added" "$(jq '."model-provider".state.providers | length' <<< "$D")" "2"
+assert_eq "rcp in another case updated" "$(jq -c '."model-provider".state.providers[1] | [.provider, .active, .api_key, .base_url]' <<< "$D")" '["RCP",true,"sk-new","https://inference-rcp.epfl.ch/v1"]'
+assert_eq "rcp models replaced and kept" "$(jq -c '[."model-provider".state.providers[1].models[] | .id + ":" + (.name // "")]' <<< "$D")" '["custom:","epfl-aiaas/small:epfl-aiaas/small","epfl-aiaas/large:epfl-aiaas/large"]'
+assert_eq "rcp settings template" "$(jq -c '."model-provider".state.providers[1].settings' <<< "$D")" "$(jq -cS '."model-provider".state.providers[0].settings' "$FIXTURE")"
+assert_eq "selected model kept" "$(jq -c '."model-provider".state | [.selectedProvider, .selectedModel.id]' <<< "$D")" '["openai","gpt-x"]'
+assert_eq "deleted models cleaned" "$(jq -c '."model-provider".state.deletedModels' <<< "$D")" '["other"]'
+assert_eq "version kept" "$(jq '[."model-provider".version, ."favorite-models".version]' -c <<< "$D")" '[7,3]'
+assert_eq "favorites appended" "$(jq -c '[."favorite-models".state.favoriteModels[].id]' <<< "$D")" '["gpt-x","epfl-aiaas/small","epfl-aiaas/large"]'
+assert_eq "foreign key kept" "$(jq -c '.theme' <<< "$D")" '{"mode":"dark"}'
+assert_eq "no migration flag on an existing file" "$(jq 'has("__settings_migrated_to_backend__")' <<< "$D")" "false"
+assert_eq "backup holds the original" "$(cat "$SETTINGS.bak")" "$ORIGINAL"
+assert_eq "backup mode 600" "$(stat -c %a "$SETTINGS.bak")" "600"
+assert_eq "rewritten file mode 600" "$(stat -c %a "$SETTINGS")" "600"
+INODE=$(stat -c %i "$SETTINGS")
+configure_jan > /dev/null
+assert_eq "second run on an existing file changes nothing" "$(stat -c %i "$SETTINGS")" "$INODE"
+API_TOKEN="sk-rotated"
+configure_jan > /dev/null
+assert_eq "key rotated" "$(decode "$SETTINGS" | jq -r '."model-provider".state.providers[1].api_key')" "sk-rotated"
+assert_eq "backup made once" "$(cat "$SETTINGS.bak")" "$ORIGINAL"
+
+# 11. a broken settings file stops, it is never overwritten
+selftest_reset
+mkdir -p "${SETTINGS%/*}"
+printf '[1]' > "$SETTINGS"
+assert_fail "non-object settings dies" configure_jan
+printf '{"model-provider":"not json"}' > "$SETTINGS"
+assert_fail "broken store dies" configure_jan
+assert_eq "broken file untouched" "$(cat "$SETTINGS")" '{"model-provider":"not json"}'
+
+# 12. Jan running: the user is asked to quit, then configure goes on
+selftest_reset
+JAN_FRESH_INSTALL=1
+API_TOKEN="sk-test"
+: > "$ST_RUNNING"
+out=$(configure_jan <<< "")
+assert_match "asks to quit Jan" "$out" 'Jan is running. Quit Jan, then press Enter.'
+assert_eq "asked once" "$(grep -c 'Quit Jan' <<< "$out")" "1"
+assert_eq "process matched on the command line" "$(tail -1 "$ST_WORK/pgrep.log")" '-f (^|/)Jan-Desktop( |$)'
+(set_channel nightly; jan_running) || true
+assert_eq "nightly pattern" "$(tail -1 "$ST_WORK/pgrep.log")" '-f (^|/)Jan-Desktop-nightly( |$)'
+assert_eq "stable pattern skips nightly" "$([[ /opt/Jan-Desktop-nightly =~ (^|/)Jan-Desktop( |$) ]] && echo match || echo none)" "none"
+assert_eq "settings written after the wait" "$([[ -f $SETTINGS ]] && echo yes)" "yes"
+
+# 13. a big existing settings.json is merged, not rejected
+selftest_reset
+mkdir -p "${SETTINGS%/*}"
+jq -n '{"threads": ([range(600) | {id: ., note: ("n" * 300)}] | tojson)}' > "$SETTINGS"
+assert_eq "big settings clears the 128 KiB argv cap" "$(( $(wc -c < "$SETTINGS") > 131072 ? 1 : 0 ))" "1"
+API_TOKEN="sk-big"
+configure_jan > /dev/null
+assert_eq "big settings keeps its keys" "$(decode "$SETTINGS" | jq '.threads | length')" "600"
+assert_eq "big settings holds the token" "$(decode "$SETTINGS" | jq -r '."model-provider".state.providers[0].api_key')" "sk-big"
+
+# 14. smoke test: one POST with the small model, the key stays out of argv
+selftest_reset
+API_TOKEN="sk-smoke1234567"
+out=$(smoke_test 2>&1)
+assert_match "smoke reports the answer" "$out" 'answered: OK'
+assert_match "smoke posts to chat completions" "$(cat "$ST_CURL_LOG")" 'https://inference-rcp.epfl.ch/v1/chat/completions'
+assert_match "smoke uses the small model" "$(cat "$ST_CURL_LOG")" '"model":"epfl-aiaas/small"'
+assert_eq "key not in argv" "$(grep -c 'sk-smoke' "$ST_CURL_LOG" || true)" "0"
+ST_SMOKE_CODE=401
+assert_fail "smoke fails on 401" smoke_test
+ST_SMOKE_CODE=200
+
+# 15. Linux launch starts the AppImage detached
+selftest_reset
+mkdir -p "$HOME/Applications"
+printf '#!/bin/sh\n: > "%s"\n' "$ST_WORK/launched" > "$HOME/Applications/Jan.AppImage"
+chmod 755 "$HOME/Applications/Jan.AppImage"
+rm -f "$ST_WORK/launched"
+launch_jan > /dev/null
+for _ in $(seq 50); do [[ -e $ST_WORK/launched ]] && break; sleep 0.1; done
+assert_eq "AppImage launched" "$([[ -e $ST_WORK/launched ]] && echo yes)" "yes"
+
+# 16. key list filtering: pending, disabled, legacy and application keys drop out
 TSV=$(keys_selectable_tsv "$(cat "$ST_KEYS_FILE")")
 assert_eq "selectable key count" "$(printf '%s\n' "$TSV" | grep -c . || true)" "3"
 assert_eq "selectable keys sorted by name" "$(printf '%s\n' "$TSV" | head -1 | cut -f2)" "Premium Key"
 
-# 8. session extraction helpers
+# 17. session extraction helpers
 assert_eq "sessionid extraction" "$(extract_pasted_session 'foo; sessionid=abc123; csrftoken=xyz')" "abc123"
 assert_eq "sessionid bare value" "$(extract_pasted_session 'abc123def456ghi789jkl012mno345pq')" "abc123def456ghi789jkl012mno345pq"
 assert_eq "short junk not a sessionid" "$(extract_pasted_session 'abc123' || true)" ""
 
-# 9. saved portal session is probed and reused
+# 18. saved portal session is probed and reused
+selftest_reset
 printf 'sessionid=GOODSESS' > "$CONFDIR/portal-session"
 portal_login < /dev/null
 assert_eq "saved session reused" "$SESSION_HEADER" "sessionid=GOODSESS"
 
-# 10. pasted key secret during the poll window becomes the manual token
-openwork_selftest_reset
+# 19. pasted key secret during the poll window becomes the manual token
+selftest_reset
 portal_login < <(printf 'sk-aaaa1111bbbb2222cccc3333\n')
 assert_eq "pasted sk- token captured" "$MANUAL_TOKEN" "sk-aaaa1111bbbb2222cccc3333"
 
-# 11. rcp_key_step numeric pick flows through reveal_secret
-openwork_selftest_reset
+# 20. rcp_key_step numeric pick flows through reveal_secret
+selftest_reset
 SESSION_HEADER="sessionid=STUBSESS"
 rcp_key_step <<< "1"
 assert_eq "numeric pick sets the token" "$API_TOKEN" "sk-aaaa1111bbbb2222cccc3333"
 assert_match "reveal posted to the portal" "$(grep -c 'aiaas/showsecret' "$ST_CURL_LOG")" '[1-9]'
 assert_match "reveal sent the session cookie" "$(grep -c 'Cookie: sessionid=STUBSESS' "$ST_CURL_LOG")" '[1-9]'
 
-# 12. create_key_flow: modal parse, unit pick, name pick, POST, refreshed list
-openwork_selftest_reset
+# 21. create_key_flow: modal parse, unit pick, name pick, POST, refreshed list
+selftest_reset
 SESSION_HEADER="sessionid=STUBSESS"
 SESSION_CSRF="cookieCSRF"
-create_key_flow "$(cat "$ST_KEYS_FILE")" <<< $'1\nOpenWork\n'
-assert_eq "created key id from the refreshed list" "$REVEAL_KEY_ID" "keys_9"
-assert_match "create POST submitted" "$(grep -c 'aiaas/create_key' "$ST_CURL_LOG")" '[1-9]'
-assert_match "create POST carried csrf and pool" "$(grep -c 'pool=BASIC' "$ST_CURL_LOG")" '[1-9]'
+out=$(create_key_flow "$(cat "$ST_KEYS_FILE")" <<< $'1\n\n'; printf 'id=%s' "$REVEAL_KEY_ID")
+assert_match "default key name DesktopAI" "$out" 'creating key DesktopAI on the portal'
+assert_match "created key id from the refreshed list" "$out" 'id=keys_9$'
+assert_eq "POST line comes before the result line" \
+    "$(printf '%s\n' "$out" | awk '/creating key DesktopAI on the portal/ { print "announce" } /key DesktopAI created on the portal/ { print "created" }' | paste -sd'|')" \
+    'announce|created'
+assert_match "create POST carried the pool" "$(grep -c 'pool=BASIC' "$ST_CURL_LOG")" '[1-9]'
 assert_match "modal csrf wins over the session cookie" "$(grep -c 'cookieCSRF' "$ST_CURL_LOG")" '^0$'
 assert_match "unit picker scoped to the unit select" "$(grep -c 'unit=lab1' "$ST_CURL_LOG")" '[1-9]'
+assert_eq "next free name" "$(suggest_key_name "$(cat "$ST_KEYS_FILE2")")" "DesktopAI-2"
 
-# 12b. parse_modal_form scopes options to the unit select and takes the first form target
-openwork_selftest_reset
+# 22. parse_modal_form scopes options to the unit select and takes the first form target
+selftest_reset
 parse_modal_form '<html><div hx-post="#ignored"></div><form hx-post="/aiaas/create_key"><input type="hidden" name="csrfmiddlewaretoken" value="tok1"><meta name="csrfmiddlewaretoken" content="tok2"><select name="unit"><option value="">---------</option><option value="lab1">Lab One</option></select><select name="pool"><option value="BASIC">Basic</option><option value="PREMIUM">Premium</option></select></form></html>'
 assert_eq "first hx-post target" "$FORM_URL" "/aiaas/create_key"
 assert_eq "unit options only" "$(printf '%s' "$UNITS_TSV" | cut -f1 | paste -sd,)" "lab1"
@@ -265,166 +436,25 @@ assert_eq "input csrf wins over meta" "$MODAL_CSRF" "tok3"
 parse_modal_form '<html><div hx-post="/accounts/logout"></div><form id="k"><input type="hidden" name="csrfmiddlewaretoken" value="tok4"></form><button hx-post="/aiaas/modal_key_new"></button></html>'
 assert_eq "button and div targets ignored" "$FORM_URL" ""
 
-# 12c. fresh_csrf_from_headers keeps the first Set-Cookie token
-openwork_selftest_reset
+# 23. fresh_csrf_from_headers keeps the first Set-Cookie token
+selftest_reset
 printf 'Set-Cookie: csrftoken=first; Path=/\nSet-Cookie: csrftoken=second; Path=/\n' > "$ST_WORK/hdrs"
 fresh_csrf_from_headers "$ST_WORK/hdrs"
 assert_eq "csrf takes the first set-cookie" "$SESSION_CSRF" "first"
 
-# 13. runtime rows: fresh write, values, then idempotence
-openwork_selftest_reset
-write_runtime_rows
-DB="$CONFDIR/runtime.sqlite"
-assert_eq "engine global row" "$(read_config_row "$DB" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)" "$ENGINE_GLOBAL_JSON"
-assert_eq "ownership row" "$(read_config_row "$DB" openwork_workspace_configs "$MACHINE_OWNERSHIP_ID" config_json)" '{"epfl-aiaas":"'"$MACHINE_OWNERSHIP_FP"'"}'
-BEFORE=$(read_config_row "$DB" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)
-write_runtime_rows
-assert_eq "engine global row idempotent" "$(read_config_row "$DB" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)" "$BEFORE"
+# 24. a big portal key list stays under the argv cap and the named key is reused
+selftest_reset
+SESSION_HEADER="sessionid=STUBSESS"
+jq -n '[range(600) | {id: "keys_\(.)", name: "Key \(.)", is_enabled: 1, pool: "BASIC", note: ("n" * 300)}] + [{id: "keys_named", name: "DesktopAI", is_enabled: 1}]' > "$ST_WORK/keys-big.json"
+assert_eq "big key list clears the 128 KiB argv cap" "$(( $(wc -c < "$ST_WORK/keys-big.json") > 131072 ? 1 : 0 ))" "1"
+assert_eq "big key list stays selectable" "$(keys_selectable_tsv "$(cat "$ST_WORK/keys-big.json")" | grep -c . || true)" "601"
+SMALL_KEYS_FILE=$ST_KEYS_FILE
+ST_KEYS_FILE="$ST_WORK/keys-big.json"
+rcp_key_step < /dev/null > /dev/null
+ST_KEYS_FILE=$SMALL_KEYS_FILE
+assert_eq "big key list reused the DesktopAI key" "$API_TOKEN" "sk-aaaa1111bbbb2222cccc3333"
 
-# 14. merge path: a modified existing engine global row is upgraded and canonicalized
-openwork_selftest_reset
-write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = '{\"provider\":{\"other\":{}},\"extra\":1}' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-write_runtime_rows
-MERGED=$(read_config_row "$DB" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)
-assert_eq "merged row canonicalized with definition and extra key" "$MERGED" '{"disabled_providers":["openwork-free"],"extra":1,"provider":{"epfl-aiaas":'"$DEFINITION_JSON"',"other":{}}}'
-assert_match "other provider kept" "$MERGED" '"other":\{\}'
-
-# 14b. an engine global row without a provider key gains the definition
-openwork_selftest_reset
-write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = '{\"extra\":1}' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-write_runtime_rows
-MERGED=$(read_config_row "$DB" runtime_opencode_configs "$ENGINE_GLOBAL_ID" config_json)
-assert_eq "missing provider map rebuilt with the definition" "$MERGED" '{"disabled_providers":["openwork-free"],"extra":1,"provider":{"epfl-aiaas":'"$DEFINITION_JSON"'}}'
-
-# 14c. a non-object provider map or non-object row is a hard error
-openwork_selftest_reset
-write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = '{\"provider\":\"nope\"}' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-assert_fail "non-object provider map aborts" write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = '{\"provider\":null}' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-assert_fail "null provider map aborts" write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = '[1]' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-assert_fail "non-object engine row aborts" write_runtime_rows
-
-# 14d. a corrupt or non-object ownership row is a hard error
-openwork_selftest_reset
-write_runtime_rows
-sqlite3 "$DB" "UPDATE openwork_workspace_configs SET config_json = 'not json' WHERE workspace_id = '$MACHINE_OWNERSHIP_ID';"
-assert_fail "corrupt ownership row aborts" write_runtime_rows
-sqlite3 "$DB" "UPDATE openwork_workspace_configs SET config_json = '[2]' WHERE workspace_id = '$MACHINE_OWNERSHIP_ID';"
-assert_fail "non-object ownership row aborts" write_runtime_rows
-
-# 15. engine global row corruption is a hard error
-openwork_selftest_reset
-write_runtime_rows
-sqlite3 "$DB" "UPDATE runtime_opencode_configs SET config_json = 'not json' WHERE workspace_id = '$ENGINE_GLOBAL_ID';"
-assert_fail "corrupt engine global row aborts" write_runtime_rows
-
-# 16. workspace default model upsert
-openwork_selftest_reset
-write_runtime_rows
-openwork_gui_upsert_row() { upsert_row "$CONFDIR/runtime.sqlite" "$@"; }
-openwork_gui_upsert_row workspace_default_models model_json "__selftest_ws__" "$MODEL_ROW_JSON" "$(now_ms)"
-assert_eq "default model row stored" "$(read_config_row "$CONFDIR/runtime.sqlite" workspace_default_models "__selftest_ws__" model_json)" "$MODEL_ROW_JSON"
-
-# 17. env store: fresh write, canonical sorted array, idempotence, rotation
-openwork_selftest_reset
-write_env_store 'sk-tok'
-ENVFILE="$CONFDIR/env.json"
-assert_match "env store holds the key" "$(grep -c '"key": "EPFL_AIAAS_API_KEY"' "$ENVFILE")" '1'
-assert_match "env store masked token" "$(grep -c '"value": "sk-tok"' "$ENVFILE")" '1'
-write_env_store 'sk-tok'
-MT2=$(stat -c %Y "$ENVFILE")
-write_env_store 'sk-tok'
-assert_eq "env store idempotent" "$(stat -c %Y "$ENVFILE")" "$MT2"
-write_env_store 'sk-tok-2'
-assert_match "env store rotated" "$(grep -c '"value": "sk-tok-2"' "$ENVFILE")" '1'
-
-# 17b. a foreign top-level key and a non-1 schemaVersion survive a write
-openwork_selftest_reset
-printf '{"schemaVersion":7,"updatedAt":1,"variables":[],"channel":"beta"}' > "$CONFDIR/env.json"
-write_env_store 'sk-tok'
-assert_match "schema version preserved" "$(grep -c '"schemaVersion": 7' "$CONFDIR/env.json")" '1'
-assert_match "foreign key preserved" "$(grep -c '"channel": "beta"' "$CONFDIR/env.json")" '1'
-
-# 17c. a non-object env store is a hard error
-openwork_selftest_reset
-printf '"just a string"' > "$CONFDIR/env.json"
-assert_fail "non-object env store aborts" write_env_store sk-tok
-printf '[]' > "$CONFDIR/env.json"
-assert_fail "array env store aborts" write_env_store sk-tok
-printf '{"schemaVersion":1,"updatedAt":1,"variables":"gone"}' > "$CONFDIR/env.json"
-assert_fail "non-array variables aborts" write_env_store sk-tok
-printf '{"schemaVersion":1,"updatedAt":1,"variables":["bare"]}' > "$CONFDIR/env.json"
-assert_fail "non-object variable aborts" write_env_store sk-tok
-
-# 17d. a non-object opencode.json is a hard error
-openwork_selftest_reset
-mkdir -p "$ST_HOME/.config/opencode"
-printf '[1]' > "$ST_HOME/.config/opencode/opencode.json"
-assert_fail "non-object opencode config aborts" write_opencode_config sk-tok
-
-# 18. env store with a foreign variable keeps it sorted before ours
-openwork_selftest_reset
-printf '{"schemaVersion":1,"updatedAt":1,"variables":[{"key":"ZZZ_OLD","updatedAt":1,"value":"v"}]}' > "$CONFDIR/env.json"
-write_env_store 'sk-tok'
-ORDER=$(sqlite3 :memory: "SELECT group_concat(json_extract(value,'\$.key'), ',') FROM json_each(readfile('$CONFDIR/env.json'),'\$.variables');")
-assert_eq "variables sorted by key" "$ORDER" "EPFL_AIAAS_API_KEY,ZZZ_OLD"
-assert_match "foreign variable kept" "$(grep -c 'ZZZ_OLD' "$CONFDIR/env.json")" '1'
-
-# 18b. a variable entry without a key survives, like merge_env_store
-openwork_selftest_reset
-printf '{"schemaVersion":1,"updatedAt":1,"variables":[{"updatedAt":1,"value":"mystery"},{"key":"ZZZ_OLD","updatedAt":1,"value":"v"}]}' > "$CONFDIR/env.json"
-write_env_store 'sk-tok'
-assert_match "keyless variable kept" "$(grep -c '"value": "mystery"' "$CONFDIR/env.json")" '1'
-assert_match "keyed variable kept beside keyless" "$(grep -c 'ZZZ_OLD' "$CONFDIR/env.json")" '1'
-
-# 19. checksum verify: wrong hash dies, right hash passes
-printf '%s' "$FAKE_BYTES" > "$ST_WORK/blob.bin"
-verify_sha512 "$ST_WORK/blob.bin" "$APPIMAGE_ASSET" "https://example.test/latest-linux.yml"
-assert_eq "checksum verify ok" "$?" "0"
-assert_fail "checksum mismatch dies" verify_sha512 "$ST_WORK/blob.bin" "$DMG_ASSET" "https://example.test/badmeta"
-
-# 20. linux AppImage install end to end inside the stubbed HOME
-openwork_selftest_reset
-# shellcheck disable=SC2034
-OS="linux"
-# shellcheck disable=SC2034
-ARCH="x86_64"
-install_openwork_linux
-APPIMG="$ST_HOME/.local/share/openwork/OpenWork.AppImage"
-assert_eq "AppImage bytes" "$(cat "$APPIMG")" "$FAKE_BYTES"
-assert_eq "version stamp" "$(cat "$ST_HOME/.local/share/openwork/OpenWork.version")" "$RELEASE_VERSION"
-assert_match "desktop entry" "$(grep -c 'Exec="' "$ST_HOME/.local/share/applications/openwork.desktop")" '1'
-
-# 21. foreign opencode state database is backed up
-openwork_selftest_reset
-# shellcheck disable=SC2034
-OS="linux"
-STATEDIR="$ST_HOME/.local/share/opencode"
-mkdir -p "$STATEDIR"
-sqlite3 "$STATEDIR/foreign.db" "CREATE TABLE other (x);"
-repair_opencode_state
-FOREIGN_BAK=$(find "$STATEDIR" -maxdepth 1 -name 'foreign.db.bak-*' | wc -l)
-assert_eq "foreign db renamed" "$FOREIGN_BAK" "1"
-sqlite3 "$STATEDIR/session.db" "CREATE TABLE session (x);"
-repair_opencode_state
-assert_eq "opencode session db kept" "$(find "$STATEDIR" -maxdepth 1 -name 'session.db' | wc -l)" "1"
-: > "$STATEDIR/empty.db"
-repair_opencode_state
-assert_eq "empty db kept like the GUI" "$(find "$STATEDIR" -maxdepth 1 -name 'empty.db' | wc -l)" "1"
-
-# 21b. the macOS legacy state dir is scanned on every OS
-openwork_selftest_reset
-LEGACY="$ST_HOME/Library/Application Support/opencode"
-mkdir -p "$LEGACY"
-sqlite3 "$LEGACY/legacy.db" "CREATE TABLE other (x);"
-repair_opencode_state
-assert_eq "legacy mac dir scanned on linux" "$(find "$LEGACY" -maxdepth 1 -name 'legacy.db.bak-*' | wc -l)" "1"
-
-# 21c. run_with_timeout without timeout(1), stock macOS, passes output through
+# 25. run_with_timeout without timeout(1), stock macOS, passes output through
 ST_BIN="$ST_WORK/bin"
 mkdir -p "$ST_BIN"
 for t in bash mktemp cat rm sleep; do
@@ -435,242 +465,12 @@ run_with_timeout 5 bash -c 'echo fallback-output'
 ")
 assert_eq "fallback passes output through" "$OUT" "fallback-output"
 
-# 22. workspace heal: removes the stale provider, deletes a schema-only file
-openwork_selftest_reset
-WSDIR="$ST_HOME/ws"
-mkdir -p "$WSDIR"
-printf '{"$schema":"https://opencode.ai/config.json","model":"x","provider":{"other":{},"epfl-aiaas":{"settings":{}}}}' > "$WSDIR/opencode.jsonc"
-heal_workspace_config "$WSDIR"
-assert_match "stale provider removed" "$(grep -c 'epfl-aiaas' "$WSDIR/opencode.jsonc" || true)" '0'
-assert_match "other provider kept" "$(grep -c '"other"' "$WSDIR/opencode.jsonc")" '1'
-printf '{"$schema":"https://opencode.ai/config.json","provider":{"epfl-aiaas":{"settings":{}}}}' > "$WSDIR/opencode.jsonc"
-heal_workspace_config "$WSDIR"
-assert_eq "schema-only file deleted" "$([[ -f $WSDIR/opencode.jsonc ]] && echo present || echo gone)" "gone"
-printf '// note\n{"provider":{"epfl-aiaas":{}}}' > "$WSDIR/opencode.jsonc"
-heal_workspace_config "$WSDIR"
-assert_match "commented file untouched" "$(grep -c '// note' "$WSDIR/opencode.jsonc")" '1'
-printf '{"provider":{"epfl-aiaas":{}}}' > "$WSDIR/opencode.jsonc"
-heal_workspace_config "$WSDIR"
-assert_eq "provider-only file deleted" "$([[ -f $WSDIR/opencode.jsonc ]] && echo present || echo gone)" "gone"
-
-# 22b. a selected id missing from workspaces[] keeps its id, no fallback re-pick
-openwork_selftest_reset
-WS2="$ST_HOME/ws2"
-mkdir -p "$WS2" "$ST_HOME/.config/com.differentai.openwork"
-printf '{"selectedId":"ws_selected","workspaces":[{"id":"ws_other","path":"%s","workspaceType":"local"}]}' "$WS2" > "$ST_HOME/.config/com.differentai.openwork/openwork-workspaces.json"
-assert_eq "selected id kept when workspaces lost it" "$(resolve_workspace)" "ws_selected"
-
-# 23. telemetry disable
-openwork_selftest_reset
-disable_telemetry
-assert_eq "telemetry disabled" "$(cat "$CONFDIR/free-auto-analytics")" "disabled"
-[[ ! -e $CONFDIR/free-auto-journey ]]
-ASSERTS=$((ASSERTS + 1))
-
-# 24. payloads over the 128 KiB per-argument exec cap (MAX_ARG_STRLEN on
-# Linux) still reach sqlite3: the SQL travels on stdin, never in argv.
-openwork_selftest_reset
-BIG_KEYS="$ST_WORK/keys-big.json"
-python3 - "$BIG_KEYS" <<'PY'
-import json, sys
-keys = [{"id": "keys_%d" % i, "name": "Key %04d" % i, "is_enabled": 1, "pool": "BASIC", "note": "n" * 300} for i in range(600)]
-with open(sys.argv[1], "w") as f:
-    f.write(json.dumps(keys, sort_keys=True, separators=(",", ":")))
-PY
-BIG=$(cat "$BIG_KEYS")
-assert_eq "big key list clears the 128 KiB argv cap" "$(( ${#BIG} > 131072 ? 1 : 0 ))" "1"
-assert_eq "big key list validates" "$(jvalid "$BIG" && printf 1 || printf 0)" "1"
-assert_eq "big key list canonicalizes byte for byte" "$(json_canonical "$BIG")" "$BIG"
-assert_eq "big key list stays selectable" "$(keys_selectable_tsv "$BIG" | grep -c . || true)" "600"
-
-# 24b. a big existing env store is merged, every foreign variable kept
-openwork_selftest_reset
-python3 - "$CONFDIR/env.json" <<'PY'
-import json, sys
-variables = [{"key": "ZZZ_%04d" % i, "updatedAt": 1, "value": "v" * 300} for i in range(500)]
-with open(sys.argv[1], "w") as f:
-    f.write(json.dumps({"schemaVersion": 1, "updatedAt": 1, "variables": variables}))
-PY
-assert_eq "big env store clears the argv cap" "$(( $(wc -c < "$CONFDIR/env.json") > 131072 ? 1 : 0 ))" "1"
-write_env_store 'sk-big'
-assert_eq "big env store keeps every variable" "$(grep -c '"key":' "$CONFDIR/env.json")" "501"
-assert_match "big env store holds the token" "$(grep -c '"value": "sk-big"' "$CONFDIR/env.json")" '1'
-
-# 24c. a big opencode.json is merged, not rejected
-openwork_selftest_reset
-mkdir -p "$ST_HOME/.config/opencode"
-python3 - "$ST_HOME/.config/opencode/opencode.json" <<'PY'
-import json, sys
-with open(sys.argv[1], "w") as f:
-    f.write(json.dumps({"model": "x", "extra": ["e" * 300] * 500}))
-PY
-write_opencode_config 'sk-big'
-assert_match "big opencode config merged" "$(grep -c 'epfl-rcp-aiaas' "$ST_HOME/.config/opencode/opencode.json")" '1'
-assert_match "big opencode config kept its keys" "$(grep -c '"model": "x"' "$ST_HOME/.config/opencode/opencode.json")" '1'
-
-# 24d. a big row value is written and read back
-openwork_selftest_reset
-write_runtime_rows
-BIGVAL=$(printf '{"blob":"%s"}' "$(head -c 140000 /dev/zero | tr '\0' 'a')")
-upsert_row "$CONFDIR/runtime.sqlite" openwork_workspace_configs config_json big_ws "$BIGVAL" 1
-assert_eq "big row value round-trips" "$(read_config_row "$CONFDIR/runtime.sqlite" openwork_workspace_configs big_ws config_json)" "$BIGVAL"
-
-# 24e. the reported failure: the key step over a big portal key list
-openwork_selftest_reset
-SESSION_HEADER="sessionid=STUBSESS"
-python3 - "$ST_WORK/keys-big2.json" <<'PY'
-import json, sys
-keys = [{"id": "keys_%d" % i, "name": "Key %04d" % i, "is_enabled": 1, "pool": "BASIC", "note": "n" * 300} for i in range(600)]
-keys.append({"id": "keys_openwork", "name": "OpenWork", "is_enabled": 1})
-with open(sys.argv[1], "w") as f:
-    f.write(json.dumps(keys))
-PY
-SMALL_KEYS_FILE=$ST_KEYS_FILE
-ST_KEYS_FILE="$ST_WORK/keys-big2.json"
-rcp_key_step < /dev/null
-ST_KEYS_FILE=$SMALL_KEYS_FILE
-assert_eq "big key list reused the OpenWork key" "$API_TOKEN" "sk-aaaa1111bbbb2222cccc3333"
-
-# 25. the standalone OpenCode install is gone, the flow is five steps, the
-# config writer and the state repair stay
-# The pattern escapes the separator so a plain grep for the removed names
-# stays clean in this file too.
-assert_eq "no standalone install source left" "$(grep -E -c 'OPENCODE_(INSTALL|RELEASE)|opencode\.ai/(v2/install|update)' src-cli/install.sh || true)" "0"
-assert_eq "no standalone install helpers left" "$(grep -c 'install_opencode\|find_opencode\|oc_arch_name' src-cli/install.sh || true)" "0"
 # 26. curl | bash leaves BASH_SOURCE unset and puts the script itself on stdin,
 # so the entry guard must tolerate set -u and no prompt may read stdin directly.
 assert_eq "entry guard is set -u safe" "$(grep -c 'BASH_SOURCE\[0\]:-}' src-cli/install.sh)" "1"
-assert_eq "no prompt reads stdin directly" "$(grep -cE 'read -r( -t "[^"]+")? (reply|line)' src-cli/install.sh || true)" "0"
-assert_eq "five step labels" "$(grep -o '\[[0-9]/[0-9]\]' src-cli/install.sh | sort -u | paste -sd' ')" "[1/5] [2/5] [3/5] [4/5] [5/5]"
-assert_eq "config writer stays" "$(type -t write_opencode_config)" "function"
-assert_eq "config schema stays" "$OC_CONFIG_SCHEMA" "https://opencode.ai/config.json"
-assert_eq "state repair stays" "$(type -t repair_opencode_state)" "function"
-openwork_selftest_reset
-# shellcheck disable=SC2034
-OS="linux"
-# shellcheck disable=SC2034
-ARCH="x86_64"
-OPENWORK_FRESH_INSTALL=1
-out=$(install_openwork 2>&1)
-assert_eq "OpenWork step is two of five" "$(printf '%s\n' "$out" | grep -m1 '==>')" "==> [2/5] Installing OpenWork"
-
-# 26. engine identity: fresh install picks v2, a present install keeps v1
-openwork_selftest_reset
-assert_eq "fresh install picks v2" "$(openwork_engine_name)" "opencode2"
-OPENWORK_FRESH_INSTALL=0
-assert_eq "present install picks v1" "$(openwork_engine_name)" "opencode"
-: > "$CONFDIR/engine-v2-preview.json"
-assert_eq "marker picks v2" "$(openwork_engine_name)" "opencode2"
-rm -f "$CONFDIR/engine-v2-preview.json"
-assert_eq "env picks v2" "$(OPENWORK_ENGINE_V2_PREVIEW=1 openwork_engine_name)" "opencode2"
-assert_eq "blank env keeps v1" "$(OPENWORK_ENGINE_V2_PREVIEW='  ' openwork_engine_name)" "opencode"
-assert_eq "target triple for linux x64" "$(engine_triple)" "x86_64-unknown-linux-gnu"
-assert_eq "target triple for macos arm64" "$(OS=macos ARCH=aarch64 engine_triple)" "aarch64-apple-darwin"
-
-# 27. locator: the installed sidecars dir, plain name first, then suffixed
-openwork_selftest_reset
-rm -rf "$ST_HOME/.local/share/openwork"
-SIDE="$ST_HOME/.local/share/openwork/resources/sidecars"
-mkdir -p "$SIDE"
-printf '#!/bin/sh\n' > "$SIDE/opencode"
-printf '#!/bin/sh\n' > "$SIDE/opencode-x86_64-unknown-linux-gnu"
-assert_eq "plain engine name wins" "$(locate_openwork_engine)" "$SIDE/opencode"
-rm -f "$SIDE/opencode"
-assert_eq "triple suffix is the fallback" "$(locate_openwork_engine)" "$SIDE/opencode-x86_64-unknown-linux-gnu"
-assert_eq "fresh install wants the v2 name" "$(OPENWORK_FRESH_INSTALL=1 locate_openwork_engine || true)" ""
-
-# 27b. no engine anywhere: the locator fails, it never guesses
-openwork_selftest_reset
-rm -rf "$ST_HOME/.local/share/openwork" "$ST_HOME/.local/share/applications"
-assert_fail "engine absent on linux" locate_openwork_engine
-
-# 27c. the AppImage is extracted FUSE-free and the temp dir is recorded
-openwork_selftest_reset
-APPDIR="$ST_HOME/.local/share/openwork"
-rm -rf "$APPDIR"
-mkdir -p "$APPDIR"
-AP="$APPDIR/OpenWork.AppImage"
-cat > "$AP" <<'EOF'
-#!/bin/sh
-[ "$1" = "--appimage-extract" ] || exit 1
-mkdir -p squashfs-root/resources/sidecars
-printf '#!/bin/sh\n' > squashfs-root/resources/sidecars/opencode2
-EOF
-chmod 755 "$AP"
-out=$(OPENWORK_FRESH_INSTALL=1 locate_openwork_engine)
-assert_match "sidecar taken out of the appimage" "$out" '/squashfs-root/resources/sidecars/opencode2$'
-assert_eq "extraction dir recorded for cleanup" "$([[ -d ${ENGINE_EXTRACT_DIR:-/nonexistent} ]] && printf yes || printf no)" "yes"
-assert_match "extracted engine is under the temp dir" "$out" "^$ENGINE_EXTRACT_DIR/"
-rm -rf "$ENGINE_EXTRACT_DIR"
-# an appimage that extracts nothing is a locator miss, not a crash
-printf '#!/bin/sh\nexit 1\n' > "$AP"
-chmod 755 "$AP"
-assert_fail "empty appimage extraction" locate_openwork_engine
-
-# 27d. macOS reads the app bundle sidecars, with an overridable app path
-openwork_selftest_reset
-MACAPP="$ST_WORK/Applications/OpenWork.app"
-mkdir -p "$MACAPP/Contents/Resources/sidecars"
-printf '#!/bin/sh\n' > "$MACAPP/Contents/Resources/sidecars/opencode2"
-assert_eq "macOS bundle sidecar found" "$(OS=macos ARCH=aarch64 OPENWORK_APP_DIR="$MACAPP" OPENWORK_FRESH_INSTALL=1 locate_openwork_engine)" "$MACAPP/Contents/Resources/sidecars/opencode2"
-
-# 28. smoke: a missing engine skips with a warning and exits clean
-openwork_selftest_reset
-rm -rf "$ST_HOME/.local/share/openwork"
-OPENWORK_FRESH_INSTALL=0
-if err=$(smoke_test 2>&1 > /dev/null); then SMOKE_RC=0; else SMOKE_RC=$?; fi
-assert_eq "missing engine is not a failure" "$SMOKE_RC" "0"
-assert_match "skip warning" "$err" 'smoke test skipped: OpenWork-managed engine not found'
-assert_match "skip says why" "$err" 'not found'
-
-# 28b. smoke: the located engine runs with the standalone args and the key
-ENGINE="$ST_HOME/.local/share/openwork/resources/sidecars/opencode"
-mkdir -p "$(dirname "$ENGINE")"
-cat > "$ENGINE" <<EOF
-#!/bin/sh
-printf '%s\n' "\$*" > "$ST_WORK/engine-args"
-printf '%s\n' "\${EPFL_AIAAS_API_KEY:-none}" > "$ST_WORK/engine-env"
-printf 'OK\n'
-EOF
-chmod 755 "$ENGINE"
-API_TOKEN="sk-smoke"
-out=$(smoke_test 2>&1)
-assert_eq "engine invoked with the standalone args" "$(cat "$ST_WORK/engine-args")" 'run --standalone --model epfl-rcp-aiaas/epfl-aiaas/small Reply with the single word OK.'
-assert_eq "engine gets the API key in the environment" "$(cat "$ST_WORK/engine-env")" "sk-smoke"
-assert_match "smoke reports the reached answer" "$out" 'answered: OK'
-
-# 28c. smoke: a fresh install runs the v2 sidecar, not the v1 one
-SIDEDIR="$ST_HOME/.local/share/openwork/resources/sidecars"
-cp "$ENGINE" "$SIDEDIR/opencode2"
-chmod 755 "$SIDEDIR/opencode2"
-printf '#!/bin/sh\necho v1-ran > "%s"\n' "$ST_WORK/v1-ran" > "$SIDEDIR/opencode"
-chmod 755 "$SIDEDIR/opencode"
-rm -f "$ST_WORK/v1-ran" "$ST_WORK/engine-args"
-OPENWORK_FRESH_INSTALL=1
-SMOKE_V2=$(smoke_test 2>&1)
-assert_eq "v2 sidecar ran on a fresh install" "$(cat "$ST_WORK/engine-args" 2> /dev/null || true)" 'run --standalone --model epfl-rcp-aiaas/epfl-aiaas/small Reply with the single word OK.'
-assert_eq "v1 sidecar never ran" "$([[ -f $ST_WORK/v1-ran ]] && printf yes || printf no)" "no"
-assert_match "v2 answer reported" "$SMOKE_V2" 'answered: OK'
-
-# 28d. smoke: a failing engine stays a hard failure
-OPENWORK_FRESH_INSTALL=0
-printf '#!/bin/sh\nexit 3\n' > "$ENGINE"
-chmod 755 "$ENGINE"
-assert_fail "failing engine is a failure" smoke_test
-
-# 29. prompts end their line: the masking filter is line oriented, so a
-# newline-less prompt stays in the sed buffer and the terminal shows nothing
-# until the next line lands.
+assert_eq "no prompt reads stdin directly" "$(grep -cE 'read -r( -t "[^"]+")? (reply|line|_)' src-cli/install.sh || true)" "0"
 assert_eq "no inline read prompt left" "$(grep -c 'read -r -p' src-cli/install.sh || true)" "0"
-
-# 30. the create-key flow announces the POST and the read-back around them
-openwork_selftest_reset
-SESSION_HEADER="sessionid=STUBSESS"
-SESSION_CSRF="cookieCSRF"
-out=$(create_key_flow "$(cat "$ST_KEYS_FILE")" <<< $'1\nOpenWork\n')
-assert_match "create flow announces the POST" "$out" 'creating key OpenWork on the portal'
-assert_eq "POST line comes before the result line" \
-    "$(printf '%s\n' "$out" | awk '/creating key OpenWork on the portal/ { print "announce" } /key OpenWork created on the portal/ { print "created" }' | paste -sd'|')" \
-    'announce|created'
+assert_eq "six step labels" "$(grep -o '\[[0-9]/[0-9]\]' src-cli/install.sh | sort -u | paste -sd' ')" "[1/6] [2/6] [3/6] [4/6] [5/6] [6/6]"
+assert_eq "no jq or python in the installer" "$(grep -cE '\b(jq|python3?)\b' src-cli/install.sh || true)" "0"
 
 printf 'selftest: %s checks passed\n' "$ASSERTS"

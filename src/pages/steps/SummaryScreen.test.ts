@@ -9,11 +9,19 @@ vi.mock('@tauri-apps/api/event', () => ({ listen: vi.fn() }))
 const { results } = vi.hoisted(() => ({
   results: {} as Record<
     string,
-    { status: string; version?: string; keyName?: string; ok?: boolean; path?: string; configPath?: string }
+    {
+      status: string
+      version?: string
+      keyName?: string
+      ok?: boolean
+      path?: string
+      configPath?: string
+      detail?: string
+    }
   >,
 }))
 
-vi.mock('../../stores/flow', () => ({ useFlow: () => ({ results }) }))
+vi.mock('../../stores/flow', () => ({ useFlow: () => ({ results, channel: { value: 'stable' } }) }))
 
 import SummaryScreen from './SummaryScreen.vue'
 import en from '../../i18n/en.json'
@@ -35,12 +43,12 @@ const render = (): Promise<string> => {
 beforeEach(() => {
   for (const id of Object.keys(results)) delete results[id]
   results.network = { status: 'passed' }
-  results.rcpKey = { status: 'passed', keyName: 'openwork-live' }
-  results.openwork = {
+  results.rcpKey = { status: 'passed', keyName: 'DesktopAI-live' }
+  results.jan = {
     status: 'passed',
     version: '0.6.0',
-    path: '/opt/openwork',
-    configPath: '~/.config/opencode/opencode.json',
+    path: '/opt/Jan',
+    configPath: '~/.local/share/Jan/data/settings.json',
     ok: true,
   }
 })
@@ -49,39 +57,43 @@ describe('SummaryScreen list', () => {
   it('lists the three main steps in order, then the launch button', async () => {
     const markup = await render()
 
-    const labels = [en.stepTitles.network, en.summary.keyName, en.summary.openwork]
+    const labels = [en.stepTitles.network, en.summary.keyName, en.summary.jan]
     for (const label of labels) expect(markup).toContain(label)
 
     const positions = labels.map((label) => markup.indexOf(label))
     expect(positions).toEqual([...positions].sort((a, b) => a - b))
 
     expect(markup).toContain('0.6.0')
-    expect(markup).toContain('openwork-live')
+    expect(markup).toContain('DesktopAI-live')
     expect(markup).toContain(en.summary.launch)
   })
 
-  it('lists the shared OpenCode config path before the OpenWork path', async () => {
+  it('lists the Jan settings path before the Jan path', async () => {
     const markup = await render()
 
-    expect(markup).toContain(en.summary.opencode)
-    expect(markup).toContain('~/.config/opencode/opencode.json')
-    expect(markup).toContain('/opt/openwork')
-    expect(markup.indexOf('~/.config/opencode/opencode.json')).toBeLessThan(
-      markup.indexOf('/opt/openwork'),
+    expect(markup).toContain(en.summary.settings)
+    expect(markup).toContain('~/.local/share/Jan/data/settings.json')
+    expect(markup).toContain('/opt/Jan')
+    expect(markup.indexOf('~/.local/share/Jan/data/settings.json')).toBeLessThan(
+      markup.indexOf('/opt/Jan<'),
     )
   })
 
-  it('marks a run whose engine check was skipped as completed with a warning', async () => {
-    results.openwork = { status: 'warning', version: '0.6.0', path: '/opt/openwork', ok: false }
+  it('tells the user to start Jan when the automatic start failed', async () => {
+    results.jan = { status: 'warning', version: '0.6.0', path: '/opt/Jan', detail: 'no display' }
 
     const markup = await render()
 
-    expect(markup).toContain(en.summary.smokeSkipped)
+    expect(markup).toContain('no display')
     expect(markup).toContain(en.summary.launch)
   })
 
   it('shows no warning on a clean run', async () => {
-    expect(await render()).not.toContain(en.summary.smokeSkipped)
+    expect(await render()).not.toContain('epfl-alert')
+  })
+
+  it('links to the Jan documentation', async () => {
+    expect(await render()).toContain(en.summary.docsLink)
   })
 
   it('puts the close button after the launch and documentation buttons', async () => {

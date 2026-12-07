@@ -18,7 +18,7 @@ const KEYS_API_PATH: &str = "/aiaas/api/v1/keys";
 const NEW_KEY_MODAL_PATH: &str = "/aiaas/modal_key_new";
 const SHOW_SECRET_PATH: &str = "/aiaas/showsecret";
 // Same default name as DEFAULT_KEY_NAME in src/lib/key-choice.ts.
-const OPEN_WORK_KEY_NAME: &str = "OpenWork";
+const KEY_NAME: &str = "DesktopAI";
 const LOGIN_WINDOW_LABEL: &str = "portal-login";
 const LOGIN_TIMEOUT_SECS: u64 = 600;
 const COOKIE_POLL_MS: u64 = 1000;
@@ -167,10 +167,8 @@ fn parse_session_cookie(header: &str) -> Option<(String, Option<String>)> {
     sessionid.map(|sessionid| (sessionid, csrftoken))
 }
 
-/// The portal session lives in the private app config dir the rest of the installer
-/// already uses, next to the OpenWork config.
 fn portal_session_path() -> Result<PathBuf, AppError> {
-    Ok(crate::openwork::openwork_config_dir()?.join(PORTAL_SESSION_FILE))
+    Ok(util::config_dir()?.join(PORTAL_SESSION_FILE))
 }
 
 fn save_session_cookie(path: &Path, cookie_header: &str) -> Result<(), AppError> {
@@ -575,7 +573,7 @@ pub async fn portal_get_form(state: State<'_, PortalState>) -> Result<PortalForm
     let form = load_portal_form(state.inner()).await?;
     Ok(PortalForm {
         units: form.units.into_iter().map(|unit| unit.label).collect(),
-        existing_open_work_key: form.existing_open_work_key,
+        existing_key: form.existing_key,
     })
 }
 
@@ -790,7 +788,7 @@ pub async fn portal_close<R: tauri::Runtime>(
 
 fn portal_client(redirect: reqwest::redirect::Policy) -> Result<reqwest::Client, AppError> {
     reqwest::Client::builder()
-        .user_agent(concat!("openwork-installer/", env!("CARGO_PKG_VERSION")))
+        .user_agent(concat!("desktop-ai-installer/", env!("CARGO_PKG_VERSION")))
         .redirect(redirect)
         // The portal is internal-only and can hang: bound every request so the
         // UI keeps control and can surface a typed network error.
@@ -886,7 +884,7 @@ async fn fetch_page(
 
 struct FormFetch {
     units: Vec<PortalUnit>,
-    existing_open_work_key: bool,
+    existing_key: bool,
 }
 
 #[derive(Debug, Clone, serde::Deserialize)]
@@ -916,7 +914,7 @@ pub(crate) fn parse_keys(json: &str) -> Result<Vec<PortalKey>, AppError> {
     })
 }
 
-/// The personal, enabled key OpenWork can reuse under this name. Application keys need
+/// The personal, enabled key the installer can reuse under this name. Application keys need
 /// a head-of-unit validation and legacy keys are deprecated, so neither is reused.
 pub(crate) fn find_reusable_key<'a>(keys: &'a [PortalKey], name: &str) -> Option<&'a PortalKey> {
     keys.iter()
@@ -1055,7 +1053,7 @@ async fn load_portal_form(state: &PortalState) -> Result<FormFetch, AppError> {
     persist_session(state);
     Ok(FormFetch {
         units: parsed.units,
-        existing_open_work_key: find_reusable_key(&keys, OPEN_WORK_KEY_NAME).is_some(),
+        existing_key: find_reusable_key(&keys, KEY_NAME).is_some(),
     })
 }
 
@@ -1371,12 +1369,12 @@ mod tests {
     #[test]
     fn create_body_matches_the_live_modal_values() {
         assert_eq!(
-            build_create_body("abc123", "OpenWork", "10208"),
-            "csrfmiddlewaretoken=abc123&name=OpenWork&unit=10208&pool=BASIC&usage=PERSONAL"
+            build_create_body("abc123", "DesktopAI", "10208"),
+            "csrfmiddlewaretoken=abc123&name=DesktopAI&unit=10208&pool=BASIC&usage=PERSONAL"
         );
         assert_eq!(
-            build_create_body("a&b=c", "OpenWork Two", "10208"),
-            "csrfmiddlewaretoken=a%26b%3Dc&name=OpenWork+Two&unit=10208&pool=BASIC&usage=PERSONAL"
+            build_create_body("a&b=c", "DesktopAI Two", "10208"),
+            "csrfmiddlewaretoken=a%26b%3Dc&name=DesktopAI+Two&unit=10208&pool=BASIC&usage=PERSONAL"
         );
     }
 
@@ -1390,18 +1388,18 @@ mod tests {
 
     #[test]
     fn secret_extraction_ignores_the_masked_key_name() {
-        let list_row = r#"<td>OpenWork</td><td>sk-...AX3Q</td>"#;
+        let list_row = r#"<td>DesktopAI</td><td>sk-...AX3Q</td>"#;
         assert_eq!(extract_secret(list_row), None);
     }
 
     #[test]
     fn reusable_key_is_the_personal_enabled_one() {
         let keys = parse_keys(KEYS_API).expect("key list parses");
-        let key = find_reusable_key(&keys, "OpenWork").expect("OpenWork key is reusable");
+        let key = find_reusable_key(&keys, "DesktopAI").expect("DesktopAI key is reusable");
         assert_eq!(key.id, 1462);
         assert!(find_reusable_key(&keys, "Other-Key").is_none());
         let disabled = parse_keys(KEYS_API_DISABLED).unwrap();
-        assert!(find_reusable_key(&disabled, "OpenWork").is_none());
+        assert!(find_reusable_key(&disabled, "DesktopAI").is_none());
     }
 
     #[test]
@@ -1419,7 +1417,7 @@ mod tests {
             selectable_key_choices(&keys),
             vec![PortalKeyChoice {
                 id: 1462,
-                name: "OpenWork".to_string(),
+                name: "DesktopAI".to_string(),
                 pool: "BASIC".to_string(),
             }]
         );
@@ -1538,7 +1536,7 @@ mod tests {
         let app = tauri::test::mock_app();
         app.manage(PortalState::default());
         let err = tauri::async_runtime::block_on(portal_create_key(
-            "OpenWork".into(),
+            "DesktopAI".into(),
             Some("ENAC-IT".into()),
             app.state::<PortalState>(),
         ))
@@ -1566,7 +1564,7 @@ mod tests {
 
     #[test]
     fn valid_name_passes_validation_and_posts_unchanged() {
-        for name in ["OpenWork", "OpenWork-2", "a_b", "ABC123"] {
+        for name in ["DesktopAI", "DesktopAI-2", "a_b", "ABC123"] {
             assert!(valid_key_name(name), "name {name:?}");
             assert_eq!(
                 build_create_body("csrf", name, "10208"),

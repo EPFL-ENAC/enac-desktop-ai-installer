@@ -13,10 +13,10 @@ const prompt = (over: Partial<KeyPrompt> = {}): KeyPrompt => ({
   unit: 'ENAC',
   showUnitPicker: false,
   showExistingKeys: true,
-  suggestedKeyName: 'OpenWork',
+  suggestedKeyName: 'DesktopAI',
   units: ['ENAC'],
   availableKeys: [
-    { id: 1462, name: 'OpenWork', pool: 'BASIC' },
+    { id: 1462, name: 'DesktopAI', pool: 'BASIC' },
     { id: 834, name: 'AiReviewer', pool: 'PREMIUM' },
   ],
   manual: false,
@@ -37,7 +37,7 @@ const render = (value: KeyPrompt): Promise<string> => {
             existingKeys: { title: 'Or reuse an existing key' },
             pool: { basic: 'basic', premium: 'premium' },
             choice: {
-              title: 'An OpenWork key already exists',
+              title: 'An DesktopAI key already exists',
               text: 'Reuse the existing key or create a second key.',
               pasteLabel: 'Token of the existing key',
               paste: 'Use the existing key',
@@ -101,9 +101,9 @@ describe('RcpKeyCard name validation', () => {
   })
 
   it('accepts a name with a hyphen and an underscore', async () => {
-    const markup = await render(prompt({ suggestedKeyName: 'OpenWork_2-a' }))
+    const markup = await render(prompt({ suggestedKeyName: 'DesktopAI_2-a' }))
 
-    expect(markup).toContain('value="OpenWork_2-a"')
+    expect(markup).toContain('value="DesktopAI_2-a"')
     expect(markup).not.toContain(NAME_ERROR)
     expect(createButton(markup)).not.toContain('disabled')
   })
@@ -115,7 +115,7 @@ describe('RcpKeyCard create failure', () => {
 
     expect(markup).toContain('role="alert"')
     expect(markup).toContain('A key with this name already exists.')
-    expect(markup).toContain('value="OpenWork"')
+    expect(markup).toContain('value="DesktopAI"')
     expect(markup).toContain('Create the key')
     expect(markup).toContain('Or reuse an existing key')
     expect(markup).toContain('AiReviewer')
@@ -129,7 +129,7 @@ describe('RcpKeyCard key list', () => {
     expect(markup).toContain('Or reuse an existing key')
     expect(markup).toContain('AiReviewer')
     expect(markup).toContain('premium')
-    expect(markup).toContain('OpenWork')
+    expect(markup).toContain('DesktopAI')
     expect(markup).toContain('basic')
     expect(markup).toContain('Create the key')
   })
@@ -146,7 +146,7 @@ describe('RcpKeyCard key list', () => {
 
     expect(markup).toContain('value="MyKey"')
     expect(markup).toContain('Create the key')
-    expect(markup).not.toContain('An OpenWork key already exists')
+    expect(markup).not.toContain('An DesktopAI key already exists')
     expect(markup).not.toContain('Token of the existing key')
     expect(markup).not.toContain('Create a second key')
     expect(markup).not.toContain('Or reuse an existing key')
@@ -155,7 +155,7 @@ describe('RcpKeyCard key list', () => {
   it('keeps the existing-key form on the existing branch', async () => {
     const markup = await render(prompt({ branch: 'existing', showExistingKeys: false }))
 
-    expect(markup).toContain('An OpenWork key already exists')
+    expect(markup).toContain('An DesktopAI key already exists')
     expect(markup).toContain('Token of the existing key')
     expect(markup).toContain('Create a second key')
   })
