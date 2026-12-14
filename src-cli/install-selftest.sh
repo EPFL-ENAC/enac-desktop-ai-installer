@@ -43,6 +43,7 @@ ST_HOME=$(mktemp -d)
 ST_WORK=$(mktemp -d)
 trap 'rm -rf "$ST_HOME" "$ST_WORK"' EXIT
 ST_CURL_LOG="$ST_WORK/curl.log"
+ST_CURL_STDIN="$ST_WORK/curl.stdin"
 ST_RELEASE_FILE="$ST_WORK/release.json"
 ST_KEYS_FILE="$ST_WORK/keys.json"
 ST_KEYS_FILE2="$ST_WORK/keys2.json"
@@ -90,6 +91,7 @@ mock_curl() {
             -o) out=${args[i + 1]}; ((i += 1)) ;;
             -w) w_fmt=${args[i + 1]}; ((i += 1)) ;;
             http*) url=$a ;;
+            @-) cat >> "$ST_CURL_STDIN" ;;
         esac
     done
     printf '%s\n' "$*" >> "$ST_CURL_LOG"
@@ -172,6 +174,7 @@ selftest_reset() {
     OS="linux" ARCH="x86_64" JAN_FRESH_INSTALL=0
     set_channel stable
     : > "$ST_CURL_LOG"
+    : > "$ST_CURL_STDIN"
     rm -f "$ST_CREATED" "$ST_RUNNING"
 }
 selftest_reset
@@ -191,8 +194,12 @@ assert_eq "linux x64 accepted" "$OS/$ARCH" "linux/x86_64"
 # 2. channel prompt: stable by default, nightly on n
 choose_channel <<< "" > /dev/null 2>&1
 assert_eq "empty reply picks stable" "$CHANNEL/$SUFFIX" "stable/"
-choose_channel <<< "n" > /dev/null 2>&1
-assert_eq "n picks nightly" "$CHANNEL/$SUFFIX" "nightly/-nightly"
+choose_channel <<< $'n\ny' > /dev/null 2>&1
+assert_eq "n then y picks nightly" "$CHANNEL/$SUFFIX" "nightly/-nightly"
+out=$(choose_channel <<< $'n\nn' 2>&1)
+assert_match "nightly warns about the missing checksum" "$out" 'no published checksum'
+choose_channel <<< $'n\n' > /dev/null 2>&1
+assert_eq "nightly without y falls back to stable" "$CHANNEL/$SUFFIX" "stable/"
 choose_channel <<< "S" > /dev/null 2>&1
 assert_eq "S picks stable" "$CHANNEL" "stable"
 
@@ -235,7 +242,7 @@ write_release "$FAKE_SHA"
 
 # 6. Linux nightly install, and the undefined nightly URL failure
 selftest_reset
-install_jan <<< "n" > /dev/null 2>&1
+install_jan <<< $'n\ny' > /dev/null 2>&1
 assert_eq "nightly AppImage bytes" "$(cat "$HOME/Applications/Jan-nightly.AppImage")" "$FAKE_BYTES"
 assert_eq "nightly desktop entry" "$([[ -f $HOME/.local/share/applications/jan-nightly.desktop ]] && echo yes)" "yes"
 assert_match "nightly slug" "$(cat "$ST_CURL_LOG")" "$JAN_NIGHTLY_URL/linux-amd64-appimage"
@@ -252,7 +259,7 @@ JAN_APP_DIR="$ST_WORK/Applications"
 OS=macos
 install_jan <<< "" > /dev/null 2>&1
 assert_eq "macOS stable app" "$(cat "$JAN_APP_DIR/Jan.app/Contents/MacOS/Jan-Desktop")" "macbin"
-install_jan <<< "n" > /dev/null 2>&1
+install_jan <<< $'n\ny' > /dev/null 2>&1
 assert_eq "macOS nightly app" "$(cat "$JAN_APP_DIR/Jan-nightly.app/Contents/MacOS/Jan-Desktop-nightly")" "macbin"
 assert_match "nightly mac slug" "$(cat "$ST_CURL_LOG")" "$JAN_NIGHTLY_URL/mac-universal"
 launch_jan > /dev/null
@@ -363,6 +370,7 @@ assert_match "smoke reports the answer" "$out" 'answered: OK'
 assert_match "smoke posts to chat completions" "$(cat "$ST_CURL_LOG")" 'https://inference-rcp.epfl.ch/v1/chat/completions'
 assert_match "smoke uses the small model" "$(cat "$ST_CURL_LOG")" '"model":"epfl-aiaas/small"'
 assert_eq "key not in argv" "$(grep -c 'sk-smoke' "$ST_CURL_LOG" || true)" "0"
+assert_match "key sent through stdin" "$(cat "$ST_CURL_STDIN")" 'Authorization: Bearer sk-smoke1234567'
 ST_SMOKE_CODE=401
 assert_fail "smoke fails on 401" smoke_test
 ST_SMOKE_CODE=200
@@ -392,6 +400,7 @@ selftest_reset
 printf 'sessionid=GOODSESS' > "$CONFDIR/portal-session"
 portal_login < /dev/null
 assert_eq "saved session reused" "$SESSION_HEADER" "sessionid=GOODSESS"
+assert_eq "probe cookie not in argv" "$(grep -c 'GOODSESS' "$ST_CURL_LOG" || true)" "0"
 
 # 19. pasted key secret during the poll window becomes the manual token
 selftest_reset
@@ -404,7 +413,7 @@ SESSION_HEADER="sessionid=STUBSESS"
 rcp_key_step <<< "1"
 assert_eq "numeric pick sets the token" "$API_TOKEN" "sk-aaaa1111bbbb2222cccc3333"
 assert_match "reveal posted to the portal" "$(grep -c 'aiaas/showsecret' "$ST_CURL_LOG")" '[1-9]'
-assert_match "reveal sent the session cookie" "$(grep -c 'Cookie: sessionid=STUBSESS' "$ST_CURL_LOG")" '[1-9]'
+assert_match "reveal sent the session cookie" "$(grep -c 'Cookie: sessionid=STUBSESS' "$ST_CURL_STDIN")" '[1-9]'
 
 # 21. create_key_flow: modal parse, unit pick, name pick, POST, refreshed list
 selftest_reset
@@ -419,6 +428,7 @@ assert_eq "POST line comes before the result line" \
 assert_match "create POST carried the pool" "$(grep -c 'pool=BASIC' "$ST_CURL_LOG")" '[1-9]'
 assert_match "modal csrf wins over the session cookie" "$(grep -c 'cookieCSRF' "$ST_CURL_LOG")" '^0$'
 assert_match "unit picker scoped to the unit select" "$(grep -c 'unit=lab1' "$ST_CURL_LOG")" '[1-9]'
+assert_eq "session cookie not in argv" "$(grep -c 'STUBSESS' "$ST_CURL_LOG" || true)" "0"
 assert_eq "next free name" "$(suggest_key_name "$(cat "$ST_KEYS_FILE2")")" "DesktopAI-2"
 
 # 22. parse_modal_form scopes options to the unit select and takes the first form target

@@ -196,7 +196,13 @@ choose_channel() {
     local reply=""
     printf 'Jan channel: [S]table / [n]ightly:\n' >&2
     read -r -u "$TTY_FD" reply || die "aborted"
-    if [[ $reply == [Nn]* ]]; then set_channel nightly; else set_channel stable; fi
+    set_channel stable
+    if [[ $reply == [Nn]* ]]; then
+        warn "the nightly build has no published checksum. The installer cannot verify it"
+        printf 'Install it without verification? [y/N]:\n' >&2
+        read -r -u "$TTY_FD" reply || die "aborted"
+        if [[ $reply == [Yy] ]]; then set_channel nightly; fi
+    fi
     sub "channel: $CHANNEL"
 }
 
@@ -396,10 +402,17 @@ install_jan() {
     if [[ $OS == "macos" ]]; then install_jan_macos; else install_jan_linux; fi
 }
 
+# Secret headers go through stdin, not argv, so other local users cannot read them.
+curl_secret() {
+    local headers=$1
+    shift
+    printf '%s\n' "$headers" | curl -H @- "$@"
+}
+
 probe_session() {
     local header=$1 code
-    code=$(curl -sS --max-time "$HTTP_TIMEOUT" -o /dev/null -w '%{http_code}' \
-        -H "Cookie: $header" -H "User-Agent: $PORTAL_UA" "$PORTAL_KEYS_PAGE" 2> /dev/null) || return 1
+    code=$(curl_secret "Cookie: $header" -sS --max-time "$HTTP_TIMEOUT" -o /dev/null -w '%{http_code}' \
+        -H "User-Agent: $PORTAL_UA" "$PORTAL_KEYS_PAGE" 2> /dev/null) || return 1
     [[ $code == 2* ]]
 }
 
@@ -538,8 +551,8 @@ ask_yn() {
 
 fetch_keys_json() {
     local hdr_out="$1" resp code url
-    resp=$(curl -sSL --max-time "$HTTP_TIMEOUT" \
-        -H "Cookie: $SESSION_HEADER" -H "Accept: application/json" -H "User-Agent: $PORTAL_UA" \
+    resp=$(curl_secret "Cookie: $SESSION_HEADER" -sSL --max-time "$HTTP_TIMEOUT" \
+        -H "Accept: application/json" -H "User-Agent: $PORTAL_UA" \
         -o "$CONFDIR/.keys.json" -D "$hdr_out" -w '%{http_code} %{url_effective}' "$PORTAL_KEYS_API") \
         || die "could not list the RCP keys, is the portal session still valid?"
     code=${resp%% *}
@@ -562,9 +575,9 @@ keys_selectable_tsv() {
 
 reveal_secret() {
     local key_id=$1 page token
-    local hdr=(-H "Cookie: $SESSION_HEADER" -H "Referer: $PORTAL_KEYS_PAGE" -H "HX-Request: true")
-    if [[ -n $SESSION_CSRF ]]; then hdr+=(-H "X-CSRFToken: $SESSION_CSRF"); fi
-    page=$(curl -sSL --max-time "$HTTP_TIMEOUT" "${hdr[@]}" \
+    local hdr="Cookie: $SESSION_HEADER"
+    if [[ -n $SESSION_CSRF ]]; then hdr+=$'\nX-CSRFToken: '$SESSION_CSRF; fi
+    page=$(curl_secret "$hdr" -sSL --max-time "$HTTP_TIMEOUT" -H "Referer: $PORTAL_KEYS_PAGE" -H "HX-Request: true" \
         --data-urlencode "key=$key_id" "$PORTAL_SHOW_SECRET") || die "could not read the key secret from the portal"
     token=$(printf '%s' "$page" | grep -oE '(^|[^A-Za-z0-9_-])(sk-[A-Za-z0-9_-]+)' | awk '{ v=$0; if (substr(v,1,1) != "s") v=substr(v,2); if (length(v) > 8 && length(v) > m) { m = length(v); t = v } } END { print t }')
     [[ -n $token ]] || die "the portal response held no key secret"
@@ -625,8 +638,8 @@ create_key_flow() {
     local modal hdr_out form_url csrf name unit uchoice label resp body code final_url
     say "fetching the key creation form from the portal"
     hdr_out=$(mktemp)
-    modal=$(curl -sSL --max-time "$HTTP_TIMEOUT" \
-        -H "Cookie: $SESSION_HEADER" -H "Referer: $PORTAL_KEYS_PAGE" -H "User-Agent: $PORTAL_UA" \
+    modal=$(curl_secret "Cookie: $SESSION_HEADER" -sSL --max-time "$HTTP_TIMEOUT" \
+        -H "Referer: $PORTAL_KEYS_PAGE" -H "User-Agent: $PORTAL_UA" \
         -o "$CONFDIR/.modal.html" -D "$hdr_out" -w '%{url_effective}' "$PORTAL_NEW_KEY_MODAL") \
         || die "could not fetch the key creation form"
     fresh_csrf_from_headers "$hdr_out"
@@ -676,8 +689,8 @@ create_key_flow() {
             continue
         fi
         say "creating key $name on the portal"
-        resp=$(curl -sS --max-time "$HTTP_TIMEOUT" -o "$CONFDIR/.create.html" -w '%{http_code} %{url_effective}' -X POST "$form_url" \
-            -H "Cookie: $SESSION_HEADER" -H "Referer: $form_url" -H "HX-Request: true" \
+        resp=$(curl_secret "Cookie: $SESSION_HEADER" -sS --max-time "$HTTP_TIMEOUT" -o "$CONFDIR/.create.html" -w '%{http_code} %{url_effective}' -X POST "$form_url" \
+            -H "Referer: $form_url" -H "HX-Request: true" \
             -H "Content-Type: application/x-www-form-urlencoded" -H "User-Agent: $PORTAL_UA" \
             --data-urlencode "csrfmiddlewaretoken=$csrf" \
             --data-urlencode "name=$name" \
@@ -835,9 +848,8 @@ smoke_test() {
     local tmp code body answer
     say "running the smoke test: $MODEL_SMALL answers one prompt"
     tmp=$(mktemp)
-    # The key goes through stdin, not argv, so other local users cannot read it.
-    code=$(printf 'Authorization: Bearer %s\n' "$API_TOKEN" | curl -sS --max-time "$SMOKE_TIMEOUT" -o "$tmp" -w '%{http_code}' \
-        -H @- -H "Content-Type: application/json" -H "User-Agent: $PORTAL_UA" \
+    code=$(curl_secret "Authorization: Bearer $API_TOKEN" -sS --max-time "$SMOKE_TIMEOUT" -o "$tmp" -w '%{http_code}' \
+        -H "Content-Type: application/json" -H "User-Agent: $PORTAL_UA" \
         --data "{\"model\":\"$MODEL_SMALL\",\"messages\":[{\"role\":\"user\",\"content\":\"$SMOKE_PROMPT\"}]}" \
         "$RCP_BASE_URL/chat/completions") || code=""
     body=$(cat "$tmp")

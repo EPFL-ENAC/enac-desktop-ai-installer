@@ -400,6 +400,8 @@ async fn install_download(
         log.log("verifying the download");
         let path = file.clone();
         util::spawn_blocking(move || verify_sha256(&path, &expected)).await??;
+    } else {
+        log.log("not verified: the nightly build has no published checksum");
     }
     let target = app_path(channel)?;
     match util::platform() {

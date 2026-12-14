@@ -14,7 +14,9 @@
     "channel": {
       "label": "Jan version",
       "stable": "Stable (recommended)",
-      "nightly": "Nightly (daily test build)"
+      "nightly": "Nightly (daily test build)",
+      "unverified": "The nightly build has no published checksum. The installer cannot verify the download.",
+      "acceptUnverified": "I agree to install the nightly build without verification."
     },
     "start": "Start"
   },

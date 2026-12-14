@@ -14,7 +14,9 @@
     "channel": {
       "label": "Version de Jan",
       "stable": "Stable (recommandée)",
-      "nightly": "Nightly (version de test quotidienne)"
+      "nightly": "Nightly (version de test quotidienne)",
+      "unverified": "La version nightly n'a pas de somme de contrôle publiée. L'installateur ne peut pas vérifier le téléchargement.",
+      "acceptUnverified": "J'accepte d'installer la version nightly sans vérification."
     },
     "start": "Commencer"
   },
