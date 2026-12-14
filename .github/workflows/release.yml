@@ -75,7 +75,7 @@ jobs:
         shell: bash
         working-directory: ${{ runner.temp }}
         run: |
-          appimage=$(find "$GITHUB_WORKSPACE/src-tauri/target/release/bundle/appimage" -name '*.AppImage' -print -quit)
+          appimage=$(find "$GITHUB_WORKSPACE/src-tauri/target/release/bundle/appimage" -maxdepth 1 -name '*.AppImage' -print -quit)
           test -n "$appimage" || { echo "::error::no AppImage was produced"; exit 1; }
           chmod +x "$appimage"
           "$appimage" --appimage-extract > /dev/null
