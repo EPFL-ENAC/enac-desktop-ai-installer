@@ -22,6 +22,14 @@
               "capabilities": ["vision", "tools"],
               "version": "1.0",
               "_userConfiguredCapabilities": true
+            },
+            {
+              "id": "epfl-aiaas/frontier",
+              "model": "epfl-aiaas/frontier",
+              "name": "epfl-aiaas/frontier",
+              "capabilities": ["vision", "tools"],
+              "version": "1.0",
+              "_userConfiguredCapabilities": true
             }
           ],
           "settings": [
@@ -80,6 +88,14 @@
           "id": "epfl-aiaas/large",
           "model": "epfl-aiaas/large",
           "name": "epfl-aiaas/large",
+          "capabilities": ["vision", "tools"],
+          "version": "1.0",
+          "_userConfiguredCapabilities": true
+        },
+        {
+          "id": "epfl-aiaas/frontier",
+          "model": "epfl-aiaas/frontier",
+          "name": "epfl-aiaas/frontier",
           "capabilities": ["vision", "tools"],
           "version": "1.0",
           "_userConfiguredCapabilities": true

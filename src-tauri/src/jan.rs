@@ -11,7 +11,11 @@ const INSTALL_TIMEOUT: Duration = Duration::from_secs(900);
 const SHORT_TIMEOUT: Duration = Duration::from_secs(120);
 const PROVIDER: &str = "RCP";
 const BASE_URL: &str = "https://inference-rcp.epfl.ch/v1";
-const MODELS: [&str; 2] = ["epfl-aiaas/small", "epfl-aiaas/large"];
+const MODELS: [&str; 3] = [
+    "epfl-aiaas/small",
+    "epfl-aiaas/large",
+    "epfl-aiaas/frontier",
+];
 const DEFAULT_MODEL: &str = "epfl-aiaas/large";
 const MIGRATED_KEY: &str = "__settings_migrated_to_backend__";
 const PROVIDER_KEY: &str = "model-provider";
@@ -1086,7 +1090,12 @@ mod tests {
             .collect();
         assert_eq!(
             favorites,
-            ["gpt-4o", "epfl-aiaas/small", "epfl-aiaas/large"]
+            [
+                "gpt-4o",
+                "epfl-aiaas/small",
+                "epfl-aiaas/large",
+                "epfl-aiaas/frontier"
+            ]
         );
         assert_eq!(after["favorite-models"]["version"], 1);
     }
@@ -1125,7 +1134,8 @@ mod tests {
             json!([
                 model("custom"),
                 model("epfl-aiaas/large"),
-                model("epfl-aiaas/small")
+                model("epfl-aiaas/small"),
+                model("epfl-aiaas/frontier")
             ])
         );
     }

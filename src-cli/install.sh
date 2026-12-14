@@ -33,6 +33,7 @@ SMOKE_TIMEOUT=60
 RCP_BASE_URL="https://inference-rcp.epfl.ch/v1"
 MODEL_SMALL="epfl-aiaas/small"
 MODEL_LARGE="epfl-aiaas/large"
+MODEL_FRONTIER="epfl-aiaas/frontier"
 SMOKE_PROMPT="Reply with the single word OK."
 DEFAULT_KEY_NAME="DesktopAI"
 
@@ -140,7 +141,7 @@ upsert_models() {
     set -e
     local arr=$1 id i idx
     [[ $(jtype_at "$arr" '$') == "array" ]] || arr='[]'
-    for id in "$MODEL_SMALL" "$MODEL_LARGE"; do
+    for id in "$MODEL_SMALL" "$MODEL_LARGE" "$MODEL_FRONTIER"; do
         idx=$(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$arr")') WHERE json_extract('$(sqlq "$arr")', fullkey || '.id') = '$id';")
         for i in ${idx:-#}; do
             arr=$(jset "$arr" "\$[$i]" "$(model_json "$id")")
@@ -172,7 +173,7 @@ merge_settings() {
     [[ -z $idx ]] || p=$(jraw_at "$mp" "\$.state.providers[$idx]")
     p=$(sqlite3 :memory: <<< "SELECT json_set('$(sqlq "$p")', '\$.provider', 'RCP', '\$.active', json('true'), '\$.models', json('$(sqlq "$(upsert_models "$(jraw_at "$p" '$.models')")")'), '\$.settings', json('$(sqlq "$RCP_SETTINGS")'), '\$.base_url', '$RCP_BASE_URL', '\$.api_key', '$(sqlq "$token")');")
     mp=$(jset "$mp" "\$.state.providers[${idx:-#}]" "$p")
-    for i in $(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$mp")', '\$.state.deletedModels') WHERE value IN ('$MODEL_SMALL', '$MODEL_LARGE') ORDER BY key DESC;"); do
+    for i in $(sqlite3 :memory: <<< "SELECT key FROM json_each('$(sqlq "$mp")', '\$.state.deletedModels') WHERE value IN ('$MODEL_SMALL', '$MODEL_LARGE', '$MODEL_FRONTIER') ORDER BY key DESC;"); do
         mp=$(sqlite3 :memory: <<< "SELECT json_remove('$(sqlq "$mp")', '\$.state.deletedModels[$i]');")
     done
     i=$(jtype_at "$mp" '$.state.selectedModel')
@@ -882,7 +883,7 @@ print_summary() {
     say "==> Summary"
     sub "Jan ($CHANNEL) is installed: $(installed_jan || jan_app)"
     sub "provider: RCP ($RCP_BASE_URL)"
-    sub "models: $MODEL_SMALL and $MODEL_LARGE"
+    sub "models: $MODEL_SMALL, $MODEL_LARGE and $MODEL_FRONTIER"
     sub "settings: $(jan_settings_file)"
     sub "log: $LOG_FILE"
     sub "Jan moves the API key to the system keyring on its first start"

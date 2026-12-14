@@ -310,12 +310,12 @@ D=$(decode "$SETTINGS")
 assert_eq "other provider kept" "$(jq -c '."model-provider".state.providers[0]' <<< "$D")" '{"active":true,"api_key":"sk-openai1234","models":[{"id":"gpt-x"}],"provider":"openai"}'
 assert_eq "no provider added" "$(jq '."model-provider".state.providers | length' <<< "$D")" "2"
 assert_eq "rcp in another case updated" "$(jq -c '."model-provider".state.providers[1] | [.provider, .active, .api_key, .base_url]' <<< "$D")" '["RCP",true,"sk-new","https://inference-rcp.epfl.ch/v1"]'
-assert_eq "rcp models replaced and kept" "$(jq -c '[."model-provider".state.providers[1].models[] | .id + ":" + (.name // "")]' <<< "$D")" '["custom:","epfl-aiaas/small:epfl-aiaas/small","epfl-aiaas/large:epfl-aiaas/large"]'
+assert_eq "rcp models replaced and kept" "$(jq -c '[."model-provider".state.providers[1].models[] | .id + ":" + (.name // "")]' <<< "$D")" '["custom:","epfl-aiaas/small:epfl-aiaas/small","epfl-aiaas/large:epfl-aiaas/large","epfl-aiaas/frontier:epfl-aiaas/frontier"]'
 assert_eq "rcp settings template" "$(jq -c '."model-provider".state.providers[1].settings' <<< "$D")" "$(jq -cS '."model-provider".state.providers[0].settings' "$FIXTURE")"
 assert_eq "selected model kept" "$(jq -c '."model-provider".state | [.selectedProvider, .selectedModel.id]' <<< "$D")" '["openai","gpt-x"]'
 assert_eq "deleted models cleaned" "$(jq -c '."model-provider".state.deletedModels' <<< "$D")" '["other"]'
 assert_eq "version kept" "$(jq '[."model-provider".version, ."favorite-models".version]' -c <<< "$D")" '[7,3]'
-assert_eq "favorites appended" "$(jq -c '[."favorite-models".state.favoriteModels[].id]' <<< "$D")" '["gpt-x","epfl-aiaas/small","epfl-aiaas/large"]'
+assert_eq "favorites appended" "$(jq -c '[."favorite-models".state.favoriteModels[].id]' <<< "$D")" '["gpt-x","epfl-aiaas/small","epfl-aiaas/large","epfl-aiaas/frontier"]'
 assert_eq "foreign key kept" "$(jq -c '.theme' <<< "$D")" '{"mode":"dark"}'
 assert_eq "no migration flag on an existing file" "$(jq 'has("__settings_migrated_to_backend__")' <<< "$D")" "false"
 assert_eq "backup holds the original" "$(cat "$SETTINGS.bak")" "$ORIGINAL"

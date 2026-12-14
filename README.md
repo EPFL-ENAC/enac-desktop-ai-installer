@@ -6,7 +6,7 @@ It does the following:
 
 - Install Jan. You select the stable or the nightly version. Stable is the default. If Jan is already installed, the installer does not install it again.
 - Create an API key for LLM inference on EPFL RCP AIaaS, or use your existing `DesktopAI` key. You must be on the EPFL network or VPN.
-- Add the RCP provider to Jan, with the `epfl-aiaas/small` and `epfl-aiaas/large` models. The two models are starred, with the Tools and Vision capabilities.
+- Add the RCP provider to Jan, with the `epfl-aiaas/small`, `epfl-aiaas/large` and `epfl-aiaas/frontier` models. The three models are starred, with the Tools and Vision capabilities.
 - Send one test request to RCP with `epfl-aiaas/small`, then start Jan.
 
 See the [Jan documentation](https://www.jan.ai/docs) to use Jan.
