@@ -12,6 +12,7 @@ const ipc = vi.hoisted(() => ({
   portalGetForm: vi.fn(),
   portalCreateKey: vi.fn(),
   portalListKeys: vi.fn(),
+  portalReachable: vi.fn(),
   portalUseKey: vi.fn(),
   portalClose: vi.fn(),
 }))
@@ -84,29 +85,23 @@ describe('runner order', () => {
 })
 
 describe('network runner', () => {
-  it('passes when the portal answers', async () => {
-    const fetchMock = vi.fn().mockResolvedValue({})
-    vi.stubGlobal('fetch', fetchMock)
+  it('passes when the backend reaches the portal', async () => {
+    ipc.portalReachable.mockResolvedValue(undefined)
 
     const { outcome, lines } = await run(runners(), 'network')
 
     expect(outcome.status).toBe('passed')
-    expect(fetchMock).toHaveBeenCalledWith(
-      'https://portal.rcp.epfl.ch',
-      expect.objectContaining({ mode: 'no-cors' }),
-    )
+    expect(ipc.portalReachable).toHaveBeenCalledOnce()
     expect(lines.join('\n')).toContain('reachable')
-    vi.unstubAllGlobals()
   })
 
-  it('fails with the network error kind when the fetch throws', async () => {
-    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('offline')))
+  it('fails with the network error kind when the backend check throws', async () => {
+    ipc.portalReachable.mockRejectedValue({ kind: 'network', message: 'GET failed: offline' })
 
     const { outcome, lines } = await run(runners(), 'network')
 
     expect(outcome).toEqual({ status: 'failed', error: { kind: 'network', message: expect.any(String) } })
     expect(lines.join('\n')).toContain('not reachable')
-    vi.unstubAllGlobals()
   })
 })
 

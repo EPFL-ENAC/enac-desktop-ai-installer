@@ -27,6 +27,7 @@ const COOKIE_POLL_MAX_ERRORS: u32 = 15;
 // session key across the Entra ID callback. Expressed in cookie-poll ticks.
 const SESSION_REPROBE_TICKS: u32 = 5;
 const PORTAL_HOST: &str = "portal.rcp.epfl.ch";
+const REACHABLE_TIMEOUT_SECS: u64 = 5;
 // The portal session outlives a relaunch until the portal expires it.
 const PORTAL_SESSION_FILE: &str = "portal-session";
 
@@ -772,6 +773,21 @@ pub async fn portal_create_key(
     .await?;
     state.set_token(&token);
     Ok(CreatedKey { name, token })
+}
+
+/// Checks that the portal host answers. Runs here rather than in the webview: the
+/// portal redirects to the Entra ID login host, which the webview CSP blocks.
+#[tauri::command]
+pub async fn portal_reachable() -> Result<(), AppError> {
+    let client = portal_client(reqwest::redirect::Policy::none())?;
+    client
+        .get(PORTAL_BASE)
+        .timeout(Duration::from_secs(REACHABLE_TIMEOUT_SECS))
+        .send()
+        .await
+        // Any HTTP answer, the login redirect included, proves the host is reachable.
+        .map(|_| ())
+        .map_err(|error| AppError::network(format!("GET {PORTAL_BASE} failed: {error}")))
 }
 
 #[tauri::command]

@@ -23,6 +23,7 @@ pub fn run() {
             jan::configure_jan,
             jan::launch_jan,
             smoke::smoke_test,
+            portal::portal_reachable,
             portal::portal_start_login,
             portal::portal_get_form,
             portal::portal_list_keys,

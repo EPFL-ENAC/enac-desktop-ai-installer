@@ -1,6 +1,6 @@
 import type { FlowResults, StepDonePayload, StepId } from './flow'
 import type { StepOutcome, StepRun } from './orchestrator'
-import { NETWORK_TIMEOUT_MS, PORTAL_URL } from './links'
+import { PORTAL_URL } from './links'
 import { DEFAULT_KEY_NAME, chooseKeyBranch, type KeyChoice } from './key-choice'
 import {
   configureJan,
@@ -13,6 +13,7 @@ import {
   portalCreateKey,
   portalGetForm,
   portalListKeys,
+  portalReachable,
   portalStartLogin,
   portalUseKey,
   smokeTest,
@@ -83,8 +84,8 @@ const deferred = <T>(): { promise: Promise<T>; resolve: (value: T) => void } => 
 const networkRun = async (emit: (line: string) => void): Promise<StepOutcome> => {
   emit(`Checking ${PORTAL_URL}`)
   try {
-    // no-cors: the opaque response is enough to prove the portal is reachable.
-    await fetch(PORTAL_URL, { mode: 'no-cors', signal: AbortSignal.timeout(NETWORK_TIMEOUT_MS) })
+    // The backend checks: a webview fetch follows the portal's redirect to the SSO host, which the CSP blocks.
+    await portalReachable()
     emit('The EPFL portal is reachable')
     return passed()
   } catch {

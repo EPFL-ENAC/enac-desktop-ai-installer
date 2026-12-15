@@ -65,6 +65,7 @@ export const configureJan = (channel: Channel, token: string, freshInstall: bool
   invoke<ConfigureJanOutcome>('configure_jan', { channel, token, freshInstall })
 export const launchJan = (channel: Channel) => invoke<void>('launch_jan', { channel })
 export const smokeTest = (token: string) => invoke<SmokeResult>('smoke_test', { token })
+export const portalReachable = () => invoke<void>('portal_reachable')
 export const portalStartLogin = () => invoke<void>('portal_start_login')
 export const portalGetForm = () => invoke<PortalForm>('portal_get_form')
 export const portalCreateKey = (name: string, unit?: string | null) =>
